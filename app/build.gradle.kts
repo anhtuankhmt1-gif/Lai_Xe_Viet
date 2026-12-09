@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "vn.laixeviet.nav"
     compileSdk = 35
@@ -12,13 +14,26 @@ android {
         applicationId = "vn.laixeviet.nav"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = ciRunNumber + 10
+        versionName = "1.2.$ciRunNumber"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("laixeviet-debug.keystore")
+            storePassword = "laixeviet2026"
+            keyAlias = "laixeviet"
+            keyPassword = "laixeviet2026"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
