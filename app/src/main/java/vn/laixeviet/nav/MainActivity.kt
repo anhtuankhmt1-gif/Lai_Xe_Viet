@@ -961,59 +961,62 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 )
                 CockpitOverlay(
-                    speedKmh = speedKmh,
-                    speedLimitKmh = speedLimit,
-                    carBearing = carBearing,
-                    upcomingSpeedSign = upcomingSpeedSign,
-                    currentLanes = currentLanes,
-                    nearbyIncident = nearbyIncident,
-                    isPeakHourActive = isPeakHourActive,
-                    isFloatingBubbleActive = isFloatingBubbleActive,
-                    offlineCacheStatus = offlineCacheStatus,
-                    downloadedOfflineRegions = downloadedOfflineRegions,
-                    offlineDownloadProgress = offlineDownloadProgress,
-                    safeDistanceMeters = safeDistanceMeters,
-                    turnText = turnText,
-                    nextStepDistText = stepDistText,
-                    routes = routes,
-                    selectedRouteIndex = selectedRouteIndex,
-                    cameraAlerts = cameraAlerts,
-                    nearestToll = nearestToll,
-                    pinnedLocation = pinnedLocation,
-                    aiReplyBanner = aiReplyBanner,
-                    settings = settings,
-                    latestRelease = latestRelease,
-                    updateStatusText = updateStatusText,
-                    isCheckingUpdate = isCheckingUpdate,
-                    isDownloadingUpdate = isDownloadingUpdate,
-                    downloadProgress = downloadProgress,
-                    isHudMode = isHudMode,
-                    isNavigating = isNavigating,
-                    isSimulating = isSimulating,
-                    simSpeedKmh = simSpeedKmh,
-                    isFollowGps = isFollowGps,
-                    isRerouting = isRerouting,
-                    isOffRoute = isOffRoute,
-                    audioMode = audioMode,
-                    voiceProfile = voiceProfile,
-                    searchResults = searchResults,
-                    recentSearches = recentSearches,
-                    isSearching = isSearching,
-                    onSearchQuery = { query ->
+                    state = CockpitUiState(
+                        speedKmh = speedKmh,
+                        speedLimitKmh = speedLimit,
+                        carBearing = carBearing,
+                        upcomingSpeedSign = upcomingSpeedSign,
+                        currentLanes = currentLanes,
+                        nearbyIncident = nearbyIncident,
+                        isPeakHourActive = isPeakHourActive,
+                        isFloatingBubbleActive = isFloatingBubbleActive,
+                        offlineCacheStatus = offlineCacheStatus,
+                        downloadedOfflineRegions = downloadedOfflineRegions,
+                        offlineDownloadProgress = offlineDownloadProgress,
+                        safeDistanceMeters = safeDistanceMeters,
+                        turnText = turnText,
+                        nextStepDistText = stepDistText,
+                        routes = routes,
+                        selectedRouteIndex = selectedRouteIndex,
+                        cameraAlerts = cameraAlerts,
+                        nearestToll = nearestToll,
+                        pinnedLocation = pinnedLocation,
+                        aiReplyBanner = aiReplyBanner,
+                        settings = settings,
+                        latestRelease = latestRelease,
+                        updateStatusText = updateStatusText,
+                        isCheckingUpdate = isCheckingUpdate,
+                        isDownloadingUpdate = isDownloadingUpdate,
+                        downloadProgress = downloadProgress,
+                        isHudMode = isHudMode,
+                        isNavigating = isNavigating,
+                        isSimulating = isSimulating,
+                        simSpeedKmh = simSpeedKmh,
+                        isFollowGps = isFollowGps,
+                        isRerouting = isRerouting,
+                        isOffRoute = isOffRoute,
+                        audioMode = audioMode,
+                        voiceProfile = voiceProfile,
+                        searchResults = searchResults,
+                        recentSearches = recentSearches,
+                        isSearching = isSearching
+                    ),
+                    cb = CockpitCallbacks(
+                        onSearchQuery = { query ->
                         scope.launch {
                             isSearching = true
                             searchResults = RoutingClient.searchVietnamPlaces(query, carLat, carLon)
                             isSearching = false
                         }
                     },
-                    onSearchCategory = { amenityTag, label ->
+                        onSearchCategory = { amenityTag, label ->
                         scope.launch {
                             isSearching = true
                             searchResults = RoutingClient.searchNearbyCategory(amenityTag, label, carLat, carLon)
                             isSearching = false
                         }
                     },
-                    onSelectDestination = { place ->
+                        onSelectDestination = { place ->
                         recentSearches = (listOf(place) + recentSearches.filterNot { it.name == place.name }).take(6)
                         OfflineRouteCache.saveRecentSearches(this@MainActivity, recentSearches)
                         scope.launch {
@@ -1033,11 +1036,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                         }
                     },
-                    onSelectRouteIndex = { idx ->
+                        onSelectRouteIndex = { idx ->
                         selectedRouteIndex = idx
                         simIndex = 0
                     },
-                    onRouteToPin = {
+                        onRouteToPin = {
                         val pin = pinnedLocation ?: return@CockpitOverlay
                         scope.launch {
                             val fetched = RoutingClient.fetchRoadRoutes(
@@ -1054,19 +1057,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                         }
                     },
-                    onClearPin = { pinnedLocation = null },
-                    onStartNavigationMode = { enterNavigationState() },
-                    onStopNavigationMode = { isNavigating = false },
-                    onStartVoiceCommand = { startVoiceRecognition() },
-                    onSubmitAiCommand = { cmdText -> handleAiCommandText(cmdText) },
-                    onDismissAiBanner = { aiReplyBanner = null },
-                    onToggleSimulating = {
+                        onClearPin = { pinnedLocation = null },
+                        onStartNavigationMode = { enterNavigationState() },
+                        onStopNavigationMode = { isNavigating = false },
+                        onStartVoiceCommand = { startVoiceRecognition() },
+                        onSubmitAiCommand = { cmdText -> handleAiCommandText(cmdText) },
+                        onDismissAiBanner = { aiReplyBanner = null },
+                        onToggleSimulating = {
                         isSimulating = !isSimulating
                         if (!isSimulating) speedKmh = 0
                     },
-                    onChangeSimSpeed = { simSpeedKmh = it },
-                    onToggleHud = { isHudMode = !isHudMode },
-                    onToggleFollowGps = {
+                        onChangeSimSpeed = { simSpeedKmh = it },
+                        onToggleHud = { isHudMode = !isHudMode },
+                        onToggleFollowGps = {
                         isFollowGps = !isFollowGps
                         if (isFollowGps) {
                             mapRef?.animateCamera(
@@ -1076,7 +1079,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             )
                         }
                     },
-                    onResetNorth = {
+                        onResetNorth = {
                         carBearing = 0.0
                         val map = mapRef ?: return@CockpitOverlay
                         map.animateCamera(
@@ -1086,15 +1089,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             300
                         )
                     },
-                    onZoomIn = {
+                        onZoomIn = {
                         mapZoomLevel = (mapZoomLevel + 1.5).coerceIn(4.0, 21.0)
                         mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
                     },
-                    onZoomOut = {
+                        onZoomOut = {
                         mapZoomLevel = (mapZoomLevel - 1.5).coerceIn(4.0, 21.0)
                         mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
                     },
-                    onCycleMapStyle = {
+                        onCycleMapStyle = {
                         val next = when (settings.mapStyleMode) {
                             MapStyleMode.LIGHT_3D -> MapStyleMode.DARK_NIGHT
                             MapStyleMode.DARK_NIGHT -> MapStyleMode.SATELLITE
@@ -1102,27 +1105,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                         settings = settings.copy(mapStyleMode = next)
                     },
-                    onToggle3dPerspective = {
+                        onToggle3dPerspective = {
                         settings = settings.copy(is3dPerspective = !settings.is3dPerspective)
                     },
-                    onCycleAudioMode = {
+                        onCycleAudioMode = {
                         audioMode = when (audioMode) {
                             AudioMode.ALL -> AudioMode.ALERTS_ONLY
                             AudioMode.ALERTS_ONLY -> AudioMode.MUTE
                             AudioMode.MUTE -> AudioMode.ALL
                         }
                     },
-                    onSelectVoiceProfile = { voiceProfile = it },
-                    onTestVoice = {
+                        onSelectVoiceProfile = { voiceProfile = it },
+                        onTestVoice = {
                         runCatching {
                             tts?.setPitch(voiceProfile.pitch)
                             tts?.setSpeechRate(voiceProfile.rate)
                             tts?.speak("Xin chào, tôi là trợ lý dẫn đường Lái Xe Việt", TextToSpeech.QUEUE_FLUSH, null, "test")
                         }
                     },
-                    onUpdateSettings = { settings = it },
-                    onCheckForUpdate = { checkUpdate(silent = false) },
-                    onReportIncident = { type, emoji ->
+                        onUpdateSettings = { settings = it },
+                        onCheckForUpdate = { checkUpdate(silent = false) },
+                        onReportIncident = { type, emoji ->
                         val inc = CommunityIncident(
                             id = "inc_${System.currentTimeMillis()}",
                             type = type,
@@ -1134,13 +1137,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         aiReplyBanner = "Đã báo cáo $emoji $type tại vị trí hiện tại."
                         speakIfAllowed("Đã ghi nhận báo cáo $type", false, "inc_rep")
                     },
-                    onConfirmIncident = { incId ->
+                        onConfirmIncident = { incId ->
                         incidents = incidents.map { if (it.id == incId) it.copy(confirmCount = it.confirmCount + 1) else it }
                     },
-                    onDismissIncident = { incId ->
+                        onDismissIncident = { incId ->
                         incidents = incidents.filterNot { it.id == incId }
                     },
-                    onToggleFloatingBubble = {
+                        onToggleFloatingBubble = {
                         if (FloatingBubbleState.isRunning) {
                             stopService(Intent(this@MainActivity, FloatingSpeedBubbleService::class.java))
                             isFloatingBubbleActive = false
@@ -1157,7 +1160,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             aiReplyBanner = "Đã bật bong bóng tốc độ nổi — có thể mở Google Maps song song."
                         }
                     },
-                    onDownloadOfflineMap = {
+                        onDownloadOfflineMap = {
                         startOfflineDownload(
                             name = "Quanh xe (${String.format("%.2f, %.2f", carLat, carLon)})",
                             minLat = carLat - 0.22, minLon = carLon - 0.22,
@@ -1165,7 +1168,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             minZoom = 9.0, maxZoom = 15.0
                         )
                     },
-                    onDownloadPresetOfflineRegion = { preset ->
+                        onDownloadPresetOfflineRegion = { preset ->
                         startOfflineDownload(
                             name = preset.name,
                             minLat = preset.minLat, minLon = preset.minLon,
@@ -1173,14 +1176,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             minZoom = preset.minZoom, maxZoom = preset.maxZoom
                         )
                     },
-                    onDeleteOfflineRegion = { regId ->
+                        onDeleteOfflineRegion = { regId ->
                         OfflineMapManager.deleteRegion(this@MainActivity, regId) {
                             refreshOfflineRegions()
                             offlineCacheStatus = "Đã xóa vùng bản đồ ngoại tuyến."
                         }
                     },
-                    onRefreshOfflineRegions = { refreshOfflineRegions() },
-                    onDownloadAndInstallUpdate = { apkUrl ->
+                        onRefreshOfflineRegions = { refreshOfflineRegions() },
+                        onDownloadAndInstallUpdate = { apkUrl ->
                         if (isDownloadingUpdate) return@CockpitOverlay
                         scope.launch {
                             isDownloadingUpdate = true
@@ -1197,6 +1200,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             isDownloadingUpdate = false
                         }
                     }
+                    )
                 )
             }
         }

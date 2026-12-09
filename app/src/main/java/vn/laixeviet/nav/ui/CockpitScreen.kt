@@ -66,82 +66,163 @@ private enum class SettingsTab(val label: String) {
     UPDATE("Cập nhật")
 }
 
+data class CockpitUiState(
+    val speedKmh: Int,
+    val speedLimitKmh: Int,
+    val carBearing: Double,
+    val upcomingSpeedSign: ConeAlert?,
+    val currentLanes: List<LaneInfo>,
+    val nearbyIncident: Pair<CommunityIncident, Int>?,
+    val isPeakHourActive: Boolean,
+    val isFloatingBubbleActive: Boolean,
+    val offlineCacheStatus: String?,
+    val downloadedOfflineRegions: List<DownloadedRegionInfo>,
+    val offlineDownloadProgress: Int,
+    val safeDistanceMeters: Int,
+    val turnText: String,
+    val nextStepDistText: String,
+    val routes: List<NavRoute>,
+    val selectedRouteIndex: Int,
+    val cameraAlerts: List<ConeAlert>,
+    val nearestToll: Pair<TollBooth, Int>?,
+    val pinnedLocation: Pair<Double, Double>?,
+    val aiReplyBanner: String?,
+    val settings: AppSettings,
+    val latestRelease: ReleaseInfo?,
+    val updateStatusText: String?,
+    val isCheckingUpdate: Boolean,
+    val isDownloadingUpdate: Boolean,
+    val downloadProgress: Float,
+    val isHudMode: Boolean,
+    val isNavigating: Boolean,
+    val isSimulating: Boolean,
+    val simSpeedKmh: Int,
+    val isFollowGps: Boolean,
+    val isRerouting: Boolean,
+    val isOffRoute: Boolean,
+    val audioMode: AudioMode,
+    val voiceProfile: VoiceProfile,
+    val searchResults: List<SearchPlace>,
+    val recentSearches: List<SearchPlace>,
+    val isSearching: Boolean
+)
+
+class CockpitCallbacks(
+    val onSearchQuery: (String) -> Unit,
+    val onSearchCategory: (String, String) -> Unit,
+    val onSelectDestination: (SearchPlace) -> Unit,
+    val onSelectRouteIndex: (Int) -> Unit,
+    val onRouteToPin: () -> Unit,
+    val onClearPin: () -> Unit,
+    val onStartNavigationMode: () -> Unit,
+    val onStopNavigationMode: () -> Unit,
+    val onStartVoiceCommand: () -> Unit,
+    val onSubmitAiCommand: (String) -> Unit,
+    val onDismissAiBanner: () -> Unit,
+    val onToggleSimulating: () -> Unit,
+    val onChangeSimSpeed: (Int) -> Unit,
+    val onToggleHud: () -> Unit,
+    val onToggleFollowGps: () -> Unit,
+    val onResetNorth: () -> Unit,
+    val onZoomIn: () -> Unit,
+    val onZoomOut: () -> Unit,
+    val onCycleMapStyle: () -> Unit,
+    val onToggle3dPerspective: () -> Unit,
+    val onCycleAudioMode: () -> Unit,
+    val onSelectVoiceProfile: (VoiceProfile) -> Unit,
+    val onTestVoice: () -> Unit,
+    val onUpdateSettings: (AppSettings) -> Unit,
+    val onCheckForUpdate: () -> Unit,
+    val onReportIncident: (String, String) -> Unit,
+    val onConfirmIncident: (String) -> Unit,
+    val onDismissIncident: (String) -> Unit,
+    val onToggleFloatingBubble: () -> Unit,
+    val onDownloadOfflineMap: () -> Unit,
+    val onDownloadPresetOfflineRegion: (OfflinePresetRegion) -> Unit,
+    val onDeleteOfflineRegion: (Long) -> Unit,
+    val onRefreshOfflineRegions: () -> Unit,
+    val onDownloadAndInstallUpdate: (String) -> Unit
+)
+
 @Composable
 fun CockpitOverlay(
-    speedKmh: Int,
-    speedLimitKmh: Int,
-    carBearing: Double,
-    upcomingSpeedSign: ConeAlert?,
-    currentLanes: List<LaneInfo>,
-    nearbyIncident: Pair<CommunityIncident, Int>?,
-    isPeakHourActive: Boolean,
-    isFloatingBubbleActive: Boolean,
-    offlineCacheStatus: String?,
-    downloadedOfflineRegions: List<DownloadedRegionInfo>,
-    offlineDownloadProgress: Int,
-    safeDistanceMeters: Int,
-    turnText: String,
-    nextStepDistText: String,
-    routes: List<NavRoute>,
-    selectedRouteIndex: Int,
-    cameraAlerts: List<ConeAlert>,
-    nearestToll: Pair<TollBooth, Int>?,
-    pinnedLocation: Pair<Double, Double>?,
-    aiReplyBanner: String?,
-    settings: AppSettings,
-    latestRelease: ReleaseInfo?,
-    updateStatusText: String?,
-    isCheckingUpdate: Boolean,
-    isDownloadingUpdate: Boolean,
-    downloadProgress: Float,
-    isHudMode: Boolean,
-    isNavigating: Boolean,
-    isSimulating: Boolean,
-    simSpeedKmh: Int,
-    isFollowGps: Boolean,
-    isRerouting: Boolean,
-    isOffRoute: Boolean,
-    audioMode: AudioMode,
-    voiceProfile: VoiceProfile,
-    searchResults: List<SearchPlace>,
-    recentSearches: List<SearchPlace>,
-    isSearching: Boolean,
-    onSearchQuery: (String) -> Unit,
-    onSearchCategory: (String, String) -> Unit,
-    onSelectDestination: (SearchPlace) -> Unit,
-    onSelectRouteIndex: (Int) -> Unit,
-    onRouteToPin: () -> Unit,
-    onClearPin: () -> Unit,
-    onStartNavigationMode: () -> Unit,
-    onStopNavigationMode: () -> Unit,
-    onStartVoiceCommand: () -> Unit,
-    onSubmitAiCommand: (String) -> Unit,
-    onDismissAiBanner: () -> Unit,
-    onToggleSimulating: () -> Unit,
-    onChangeSimSpeed: (Int) -> Unit,
-    onToggleHud: () -> Unit,
-    onToggleFollowGps: () -> Unit,
-    onResetNorth: () -> Unit,
-    onZoomIn: () -> Unit,
-    onZoomOut: () -> Unit,
-    onCycleMapStyle: () -> Unit,
-    onToggle3dPerspective: () -> Unit,
-    onCycleAudioMode: () -> Unit,
-    onSelectVoiceProfile: (VoiceProfile) -> Unit,
-    onTestVoice: () -> Unit,
-    onUpdateSettings: (AppSettings) -> Unit,
-    onCheckForUpdate: () -> Unit,
-    onReportIncident: (String, String) -> Unit,
-    onConfirmIncident: (String) -> Unit,
-    onDismissIncident: (String) -> Unit,
-    onToggleFloatingBubble: () -> Unit,
-    onDownloadOfflineMap: () -> Unit,
-    onDownloadPresetOfflineRegion: (OfflinePresetRegion) -> Unit,
-    onDeleteOfflineRegion: (Long) -> Unit,
-    onRefreshOfflineRegions: () -> Unit,
-    onDownloadAndInstallUpdate: (String) -> Unit,
+    state: CockpitUiState,
+    cb: CockpitCallbacks,
     modifier: Modifier = Modifier
 ) {
+    val speedKmh = state.speedKmh
+    val speedLimitKmh = state.speedLimitKmh
+    val carBearing = state.carBearing
+    val upcomingSpeedSign = state.upcomingSpeedSign
+    val currentLanes = state.currentLanes
+    val nearbyIncident = state.nearbyIncident
+    val isPeakHourActive = state.isPeakHourActive
+    val isFloatingBubbleActive = state.isFloatingBubbleActive
+    val offlineCacheStatus = state.offlineCacheStatus
+    val downloadedOfflineRegions = state.downloadedOfflineRegions
+    val offlineDownloadProgress = state.offlineDownloadProgress
+    val safeDistanceMeters = state.safeDistanceMeters
+    val turnText = state.turnText
+    val nextStepDistText = state.nextStepDistText
+    val routes = state.routes
+    val selectedRouteIndex = state.selectedRouteIndex
+    val cameraAlerts = state.cameraAlerts
+    val nearestToll = state.nearestToll
+    val pinnedLocation = state.pinnedLocation
+    val aiReplyBanner = state.aiReplyBanner
+    val settings = state.settings
+    val latestRelease = state.latestRelease
+    val updateStatusText = state.updateStatusText
+    val isCheckingUpdate = state.isCheckingUpdate
+    val isDownloadingUpdate = state.isDownloadingUpdate
+    val downloadProgress = state.downloadProgress
+    val isHudMode = state.isHudMode
+    val isNavigating = state.isNavigating
+    val isSimulating = state.isSimulating
+    val simSpeedKmh = state.simSpeedKmh
+    val isFollowGps = state.isFollowGps
+    val isRerouting = state.isRerouting
+    val isOffRoute = state.isOffRoute
+    val audioMode = state.audioMode
+    val voiceProfile = state.voiceProfile
+    val searchResults = state.searchResults
+    val recentSearches = state.recentSearches
+    val isSearching = state.isSearching
+    val onSearchQuery = cb.onSearchQuery
+    val onSearchCategory = cb.onSearchCategory
+    val onSelectDestination = cb.onSelectDestination
+    val onSelectRouteIndex = cb.onSelectRouteIndex
+    val onRouteToPin = cb.onRouteToPin
+    val onClearPin = cb.onClearPin
+    val onStartNavigationMode = cb.onStartNavigationMode
+    val onStopNavigationMode = cb.onStopNavigationMode
+    val onStartVoiceCommand = cb.onStartVoiceCommand
+    val onSubmitAiCommand = cb.onSubmitAiCommand
+    val onDismissAiBanner = cb.onDismissAiBanner
+    val onToggleSimulating = cb.onToggleSimulating
+    val onChangeSimSpeed = cb.onChangeSimSpeed
+    val onToggleHud = cb.onToggleHud
+    val onToggleFollowGps = cb.onToggleFollowGps
+    val onResetNorth = cb.onResetNorth
+    val onZoomIn = cb.onZoomIn
+    val onZoomOut = cb.onZoomOut
+    val onCycleMapStyle = cb.onCycleMapStyle
+    val onToggle3dPerspective = cb.onToggle3dPerspective
+    val onCycleAudioMode = cb.onCycleAudioMode
+    val onSelectVoiceProfile = cb.onSelectVoiceProfile
+    val onTestVoice = cb.onTestVoice
+    val onUpdateSettings = cb.onUpdateSettings
+    val onCheckForUpdate = cb.onCheckForUpdate
+    val onReportIncident = cb.onReportIncident
+    val onConfirmIncident = cb.onConfirmIncident
+    val onDismissIncident = cb.onDismissIncident
+    val onToggleFloatingBubble = cb.onToggleFloatingBubble
+    val onDownloadOfflineMap = cb.onDownloadOfflineMap
+    val onDownloadPresetOfflineRegion = cb.onDownloadPresetOfflineRegion
+    val onDeleteOfflineRegion = cb.onDeleteOfflineRegion
+    val onRefreshOfflineRegions = cb.onRefreshOfflineRegions
+    val onDownloadAndInstallUpdate = cb.onDownloadAndInstallUpdate
+
     val activeRoute = routes.getOrNull(selectedRouteIndex)
     val isOver = speedKmh > speedLimitKmh + settings.speedWarningMargin
     var showSettingsSheet by remember { mutableStateOf(false) }
