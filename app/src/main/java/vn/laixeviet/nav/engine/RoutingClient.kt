@@ -39,35 +39,45 @@ data class NavRoute(
 )
 
 object RoutingClient {
+    /**
+     * Suy luận tốc độ tối đa theo Thông tư 38/2024/TT-BGTVT (ô tô con <= 28 chỗ, tải <= 3.5 tấn):
+     * - Cao tốc: 90 - 120 km/h
+     * - Ngoài khu đông dân cư: 90 km/h (đường đôi), 80 km/h (đường 2 chiều)
+     * - Trong khu đông dân cư: 60 km/h (đường đôi / đại lộ), 50 km/h (đường 2 chiều)
+     */
     fun inferSpeedLimitKmh(roadName: String, segmentSpeedKmh: Double = 50.0): Int {
         val r = roadName.lowercase()
         return when {
-            r.contains("cao tốc") || r.contains("ct.") || r.contains("đct") -> if (segmentSpeedKmh > 95) 120 else 90
+            r.contains("hà nội - hải phòng") || r.contains("long thành - dầu giây") -> 120
+            r.contains("pháp vân") || r.contains("trung lương") || r.contains("nội bài - lào cai") -> 100
+            r.contains("cao tốc") || r.contains("ct.") || r.contains("đct") -> if (segmentSpeedKmh >= 95.0) 120 else 90
             r.contains("hầm") -> 60
             r.contains("quốc lộ") || r.contains("ql") -> if (segmentSpeedKmh >= 55.0) 80 else 60
-            r.contains("đại lộ") || r.contains("tỉnh lộ") || r.contains("đt") -> 60
-            r.contains("khu dân cư") || r.contains("phố") || r.contains("đường") -> 50
-            segmentSpeedKmh >= 75.0 -> 90
-            segmentSpeedKmh >= 55.0 -> 80
-            segmentSpeedKmh >= 40.0 -> 60
+            r.contains("đại lộ") || r.contains("vành đai") || r.contains("xa lộ") -> if (segmentSpeedKmh >= 65.0) 80 else 60
+            r.contains("tỉnh lộ") || r.contains("đt") -> if (segmentSpeedKmh >= 55.0) 70 else 60
+            r.contains("phố") || r.contains("hẻm") || r.contains("ngõ") -> 50
+            segmentSpeedKmh >= 85.0 -> 90
+            segmentSpeedKmh >= 65.0 -> 80
+            segmentSpeedKmh >= 48.0 -> 60
             else -> 50
         }
     }
 
     suspend fun searchVietnamPlaces(
         query: String,
-        nearLat: Double = 11.5964,
-        nearLon: Double = 108.9736
+        nearLat: Double = 16.0544,
+        nearLon: Double = 108.2022
     ): List<SearchPlace> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val results = mutableListOf<SearchPlace>()
 
+        // 1. Photon Komoot toàn quốc (hỗ trợ gõ không dấu / gợi ý nhanh)
         runCatching {
-            val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&limit=6")
+            val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&limit=8")
             val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.1")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
                 connectTimeout = 5000
                 readTimeout = 5000
             }
@@ -91,30 +101,29 @@ object RoutingClient {
             }
         }
 
-        if (results.size < 3) {
-            runCatching {
-                val nomUrl = URL(
-                    "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=5&q=$encoded"
-                )
-                val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", "LaiXeVietNav/1.1")
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val arr = JSONArray(body)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val parts = obj.optString("display_name").split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    val title = parts.firstOrNull() ?: "Địa điểm"
-                    val sub = parts.drop(1).take(2).joinToString(", ")
-                    results.add(SearchPlace(title, obj.getString("lat").toDouble(), obj.getString("lon").toDouble(), sub))
-                }
+        // 2. Nominatim toàn quốc (đầy đủ 63/34 tỉnh thành & địa chỉ hành chính Việt Nam)
+        runCatching {
+            val nomUrl = URL(
+                "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=6&q=$encoded"
+            )
+            val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val arr = JSONArray(body)
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val parts = obj.optString("display_name").split(",").map { it.trim() }.filter { it.isNotBlank() }
+                val title = parts.firstOrNull() ?: "Địa điểm"
+                val sub = parts.drop(1).take(3).joinToString(", ")
+                results.add(SearchPlace(title, obj.getString("lat").toDouble(), obj.getString("lon").toDouble(), sub))
             }
         }
 
-        results.distinctBy { "${it.name}_${(it.lat * 1000).toInt()}" }.take(7)
+        results.distinctBy { "${it.name}_${(it.lat * 100).toInt()}_${(it.lon * 100).toInt()}" }.take(10)
     }
 
     suspend fun fetchRoadRoutes(
@@ -130,7 +139,7 @@ object RoutingClient {
             )
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.1")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
                 connectTimeout = 8000
                 readTimeout = 8000
             }
@@ -189,7 +198,7 @@ object RoutingClient {
                     }
                 }
 
-                val label = if (rIdx == 0) "Tuyến chính (Nhanh nhất)" else "Tuyến thay thế ${rIdx}"
+                val label = if (rIdx == 0) "Tuyến chính (Nhanh nhất)" else "Tuyến thay thế $rIdx"
                 val summary = majorRoads.joinToString(" → ").ifBlank { "Đường bộ Việt Nam" }
                 out.add(
                     NavRoute(
@@ -212,11 +221,11 @@ object RoutingClient {
 
     suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {
         runCatching {
-            val query = "[out:json][timeout:10];(node[\"highway\"=\"speed_camera\"](around:25000,$lat,$lon);node[\"highway\"=\"traffic_signals\"](around:12000,$lat,$lon);node[\"railway\"=\"level_crossing\"](around:15000,$lat,$lon););out body 50;"
+            val query = "[out:json][timeout:10];(node[\"highway\"=\"speed_camera\"](around:25000,$lat,$lon);node[\"highway\"=\"traffic_signals\"](around:12000,$lat,$lon););out body 50;"
             val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.1")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
                 connectTimeout = 8000
                 readTimeout = 8000
             }
@@ -230,12 +239,11 @@ object RoutingClient {
                 if (elLat.isNaN() || elLon.isNaN()) continue
                 val tags = el.optJSONObject("tags")
                 val hw = tags?.optString("highway", "") ?: ""
-                val rw = tags?.optString("railway", "") ?: ""
                 val maxSpd = tags?.optString("maxspeed", "")?.filter { it.isDigit() }?.toIntOrNull() ?: 60
-                val (title, cat) = when {
-                    hw == "speed_camera" -> "🎯 Camera tốc độ ($maxSpd km/h)" to SafetyCategory.CAMERA_TOC_DO
-                    rw == "level_crossing" -> "🚸 Biển giao cắt đường sắt" to SafetyCategory.BIEN_BAO
-                    else -> "🚦 Camera vượt đèn đỏ" to SafetyCategory.CAMERA_DEN_DO
+                val (title, cat) = if (hw == "speed_camera") {
+                    "🎯 Camera tốc độ ($maxSpd km/h)" to SafetyCategory.CAMERA_TOC_DO
+                } else {
+                    "🚦 Camera vượt đèn đỏ" to SafetyCategory.CAMERA_DEN_DO
                 }
                 list.add(SafetyPoint("osm_${el.optLong("id")}", title, elLat, elLon, 0.0, maxSpd, cat))
             }
