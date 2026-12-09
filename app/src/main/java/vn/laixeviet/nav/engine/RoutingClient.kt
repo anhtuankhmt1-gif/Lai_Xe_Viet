@@ -12,7 +12,8 @@ import kotlin.math.*
 data class SearchPlace(
     val name: String,
     val lat: Double,
-    val lon: Double
+    val lon: Double,
+    val subtitle: String = ""
 )
 
 data class RouteStep(
@@ -29,34 +30,82 @@ data class NavRoute(
     val destLon: Double,
     val totalDistanceMeters: Int,
     val totalDurationSec: Int,
-    val coordinates: List<Pair<Double, Double>>, // (lat, lon)
+    val coordinates: List<Pair<Double, Double>>,
     val segmentSpeedsKmh: List<Double>,
     val steps: List<RouteStep>
 )
 
 object RoutingClient {
-    suspend fun searchVietnamPlaces(query: String): List<SearchPlace> = withContext(Dispatchers.IO) {
+    suspend fun searchVietnamPlaces(
+        query: String,
+        nearLat: Double = 11.5964,
+        nearLon: Double = 108.9736
+    ): List<SearchPlace> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val results = mutableListOf<SearchPlace>()
+
+        // 1. Photon Komoot (nhanh, ưu tiên gần vị trí hiện tại, hỗ trợ gõ không dấu/một phần)
         runCatching {
-            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            val url = URL("https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=6&q=$encoded")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&limit=6")
+            val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "LaiXeVietNav/1.0")
-                connectTimeout = 6000
-                readTimeout = 6000
+                connectTimeout = 5000
+                readTimeout = 5000
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val arr = JSONArray(body)
-            List(arr.length()) { i ->
-                val obj = arr.getJSONObject(i)
-                SearchPlace(
-                    name = obj.optString("display_name").split(",").take(2).joinToString(",").trim(),
-                    lat = obj.getString("lat").toDouble(),
-                    lon = obj.getString("lon").toDouble()
-                )
+            val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
+            for (i in 0 until features.length()) {
+                val feat = features.getJSONObject(i)
+                val props = feat.getJSONObject("properties")
+                val countryCode = props.optString("countrycode", "")
+                if (countryCode.isNotBlank() && !countryCode.equals("VN", ignoreCase = true)) continue
+                val coords = feat.getJSONObject("geometry").getJSONArray("coordinates")
+                val lon = coords.getDouble(0)
+                val lat = coords.getDouble(1)
+                val title = props.optString("name", "").ifBlank { props.optString("street", "Địa điểm") }
+                val sub = listOfNotNull(
+                    props.optString("district", "").takeIf { it.isNotBlank() },
+                    props.optString("city", "").takeIf { it.isNotBlank() },
+                    props.optString("state", "").takeIf { it.isNotBlank() }
+                ).distinct().joinToString(", ")
+                results.add(SearchPlace(name = title, lat = lat, lon = lon, subtitle = sub))
             }
-        }.getOrDefault(emptyList())
+        }
+
+        // 2. Nominatim fallback (địa chỉ hành chính Việt Nam chi tiết)
+        if (results.size < 3) {
+            runCatching {
+                val nomUrl = URL(
+                    "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=5&q=$encoded"
+                )
+                val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "LaiXeVietNav/1.0")
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val parts = obj.optString("display_name").split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    val title = parts.firstOrNull() ?: "Địa điểm"
+                    val sub = parts.drop(1).take(2).joinToString(", ")
+                    results.add(
+                        SearchPlace(
+                            name = title,
+                            lat = obj.getString("lat").toDouble(),
+                            lon = obj.getString("lon").toDouble(),
+                            subtitle = sub
+                        )
+                    )
+                }
+            }
+        }
+
+        results.distinctBy { "${it.name}_${(it.lat * 1000).toInt()}" }.take(7)
     }
 
     suspend fun fetchRoadRoute(
@@ -92,8 +141,7 @@ object RoutingClient {
             val legs = route0.optJSONArray("legs")
             if (legs != null && legs.length() > 0) {
                 val leg0 = legs.getJSONObject(0)
-                val ann = leg0.optJSONObject("annotation")
-                val speedArr = ann?.optJSONArray("speed")
+                val speedArr = leg0.optJSONObject("annotation")?.optJSONArray("speed")
                 if (speedArr != null) {
                     for (i in 0 until speedArr.length()) {
                         speedsList.add(speedArr.optDouble(i, 13.8) * 3.6)
@@ -161,16 +209,7 @@ object RoutingClient {
                     rw == "level_crossing" -> "🚆 Giao cắt đường sắt"
                     else -> "🚦 Đèn tín hiệu giao thông"
                 }
-                list.add(
-                    SafetyPoint(
-                        id = "osm_${el.optLong("id")}",
-                        title = title,
-                        lat = elLat,
-                        lon = elLon,
-                        bearingDeg = 0.0,
-                        speedLimitKmh = maxSpd
-                    )
-                )
+                list.add(SafetyPoint("osm_${el.optLong("id")}", title, elLat, elLon, 0.0, maxSpd))
             }
             list
         }.getOrDefault(emptyList())
@@ -235,8 +274,6 @@ object RoutingClient {
         val lenSq = dx * dx + dy * dy
         if (lenSq < 1e-6) return hypot(ax, ay)
         val t = (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0)
-        val projX = ax + t * dx
-        val projY = ay + t * dy
-        return hypot(projX, projY)
+        return hypot(ax + t * dx, ay + t * dy)
     }
 }

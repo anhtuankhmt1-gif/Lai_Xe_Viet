@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import vn.laixeviet.nav.engine.ConeAlert
 import vn.laixeviet.nav.engine.NavRoute
 import vn.laixeviet.nav.engine.SearchPlace
@@ -42,34 +43,55 @@ data class EvStation(
 fun CockpitOverlay(
     speedKmh: Int,
     speedLimitKmh: Int,
+    speedWarningMargin: Int,
     safetyScore: Int,
     turnText: String,
     nextStepDistText: String,
     activeRoute: NavRoute?,
     alerts: List<ConeAlert>,
+    pinnedLocation: Pair<Double, Double>?,
     isHudMode: Boolean,
     isNavigating: Boolean,
+    isSimulating: Boolean,
+    simSpeedKmh: Int,
+    isFollowGps: Boolean,
     isRerouting: Boolean,
+    isOffRoute: Boolean,
+    isVoiceEnabled: Boolean,
     isConvoyEnabled: Boolean,
     showEvStations: Boolean,
     showTrafficLayer: Boolean,
-    isOffRoute: Boolean,
+    showCameraLayer: Boolean,
     searchResults: List<SearchPlace>,
     isSearching: Boolean,
     onSearchQuery: (String) -> Unit,
     onSelectDestination: (SearchPlace) -> Unit,
+    onRouteToPin: () -> Unit,
+    onClearPin: () -> Unit,
     onToggleNavigation: () -> Unit,
+    onToggleSimulating: () -> Unit,
+    onChangeSimSpeed: (Int) -> Unit,
     onToggleHud: () -> Unit,
-    onToggleConvoy: () -> Unit,
-    onToggleEv: () -> Unit,
+    onToggleFollowGps: () -> Unit,
+    onToggleVoice: () -> Unit,
     onToggleTraffic: () -> Unit,
-    onRecenterGps: () -> Unit,
+    onToggleCameras: () -> Unit,
+    onToggleEv: () -> Unit,
+    onToggleConvoy: () -> Unit,
+    onChangeSpeedMargin: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isOver = speedKmh > speedLimitKmh
+    val isOver = speedKmh > speedLimitKmh + speedWarningMargin
     var showSearchSheet by remember { mutableStateOf(false) }
-    var showLayersMenu by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
+
+    LaunchedEffect(searchText, showSearchSheet) {
+        if (showSearchSheet && searchText.trim().length >= 2) {
+            delay(350L)
+            onSearchQuery(searchText)
+        }
+    }
 
     if (isHudMode) {
         Box(
@@ -132,6 +154,7 @@ fun CockpitOverlay(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
+        // TOP HUD
         Column(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -203,7 +226,7 @@ fun CockpitOverlay(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.End
                 ) {
-                    Text("Điểm an toàn", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                    Text(if (isSimulating) "Chế độ Giả lập" else "Điểm an toàn", color = Color(0xFF94A3B8), fontSize = 10.sp)
                     Text("$safetyScore / 100", color = scoreColor, fontSize = 13.sp, fontWeight = FontWeight.Black)
                 }
             }
@@ -254,67 +277,117 @@ fun CockpitOverlay(
             }
         }
 
+        // RIGHT FLOATING CONTROLS: Toggle Follow GPS, HUD, Settings
         Column(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SmallFloatingButton("📍", Color(0xE60F172A)) { onRecenterGps() }
+            SmallFloatingButton(
+                label = "📍",
+                bg = if (isFollowGps) Color(0xFF2563EB) else Color(0xE60F172A)
+            ) { onToggleFollowGps() }
             SmallFloatingButton("HUD", Color(0xE60F172A)) { onToggleHud() }
-            SmallFloatingButton("Lớp", if (showLayersMenu) Color(0xFF2563EB) else Color(0xE60F172A)) {
-                showLayersMenu = !showLayersMenu
-            }
+            SmallFloatingButton("⚙️", Color(0xE60F172A)) { showSettingsSheet = true }
         }
 
-        if (showLayersMenu) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 56.dp)
-                    .background(Color(0xF50F172A), RoundedCornerShape(14.dp))
-                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                LayerToggleRow("🚦 Giao thông", showTrafficLayer, onToggleTraffic)
-                LayerToggleRow("⚡ Trạm EV / Xăng", showEvStations, onToggleEv)
-                LayerToggleRow("🚙 Đi theo đoàn", isConvoyEnabled, onToggleConvoy)
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Color(0xF20F172A), RoundedCornerShape(18.dp))
-                .border(1.dp, Color(0xFF334155), RoundedCornerShape(18.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        // BOTTOM AREA: Pin Card (if dropped) + Simulation Speed Bar (if simulating) + Trip Bar
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                val destTitle = activeRoute?.destinationName ?: "Chưa chọn điểm đến"
-                val kmText = if (activeRoute != null) {
-                    val km = activeRoute.totalDistanceMeters / 1000.0
-                    val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
-                    String.format("%.1f km · %d phút (GPS thực)", km, mins)
-                } else {
-                    "Chạm 'Tìm đường' để dẫn đường"
+            if (pinnedLocation != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xF21E293B), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("📌 Đã ghim vị trí trên bản đồ", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            String.format("%.4f, %.4f", pinnedLocation.first, pinnedLocation.second),
+                            color = Color.White,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = onClearPin,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text("Xóa", color = Color.White, fontSize = 11.sp) }
+                        Button(
+                            onClick = onRouteToPin,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text("Dẫn tới ghim", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
                 }
-                Text(destTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(kmText, color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
-            Spacer(Modifier.width(8.dp))
-            Button(
-                onClick = onToggleNavigation,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isNavigating) Color(0xFFDC2626) else Color(0xFF2563EB)
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+
+            if (isSimulating) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xF00F172A), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("🚗 Tốc độ giả lập: $simSpeedKmh km/h", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Kéo để thử quá tốc độ", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                    }
+                    Slider(
+                        value = simSpeedKmh.toFloat(),
+                        onValueChange = { onChangeSimSpeed(it.toInt()) },
+                        valueRange = 20f..130f,
+                        colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFF38BDF8))
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xF20F172A), RoundedCornerShape(18.dp))
+                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(if (isNavigating) "Dừng" else "Bắt đầu", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.weight(1f)) {
+                    val destTitle = activeRoute?.destinationName ?: "Chạm giữ bản đồ để ghim vị trí"
+                    val kmText = if (activeRoute != null) {
+                        val km = activeRoute.totalDistanceMeters / 1000.0
+                        val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
+                        val modeTag = if (isSimulating) "Giả lập" else if (isFollowGps) "Đang bám GPS" else "Xem tự do"
+                        String.format("%.1f km · %d phút (%s)", km, mins, modeTag)
+                    } else {
+                        "Hoặc chạm 'Tìm đường' để chọn điểm đến"
+                    }
+                    Text(destTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(kmText, color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = onToggleNavigation,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isNavigating) Color(0xFFDC2626) else Color(0xFF2563EB)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(if (isNavigating) "Dừng" else "Dẫn đường", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
+        // SEARCH MODAL
         if (showSearchSheet) {
             Column(
                 modifier = Modifier
@@ -330,7 +403,7 @@ fun CockpitOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Tìm điểm đến tại Việt Nam", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Tìm địa điểm tại Việt Nam", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Đóng",
                         color = Color(0xFF94A3B8),
@@ -346,7 +419,7 @@ fun CockpitOverlay(
                     OutlinedTextField(
                         value = searchText,
                         onValueChange = { searchText = it },
-                        placeholder = { Text("VD: Nha Trang, Cam Ranh, Đà Lạt...", fontSize = 13.sp) },
+                        placeholder = { Text("Gõ tên đường, chợ, bệnh viện, tỉnh...", fontSize = 13.sp) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -365,9 +438,9 @@ fun CockpitOverlay(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(
-                        SearchPlace("Nha Trang, Khánh Hòa", 12.2450, 109.1917),
-                        SearchPlace("Cam Ranh, Khánh Hòa", 11.9980, 109.2150),
-                        SearchPlace("Đà Lạt, Lâm Đồng", 11.9400, 108.4375)
+                        SearchPlace("Nha Trang", 12.2450, 109.1917, "Khánh Hòa"),
+                        SearchPlace("Cam Ranh", 11.9980, 109.2150, "Khánh Hòa"),
+                        SearchPlace("Đà Lạt", 11.9400, 108.4375, "Lâm Đồng")
                     ).forEach { preset ->
                         Box(
                             modifier = Modifier
@@ -378,26 +451,83 @@ fun CockpitOverlay(
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text(preset.name.substringBefore(","), color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(preset.name, color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
                 if (searchResults.isNotEmpty()) {
-                    LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
+                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
                         items(searchResults) { place ->
-                            Text(
-                                "📍 ${place.name}",
-                                color = Color.White,
-                                fontSize = 13.sp,
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
                                         onSelectDestination(place)
                                         showSearchSheet = false
                                     }
-                                    .padding(vertical = 10.dp, horizontal = 6.dp)
-                            )
+                                    .padding(vertical = 8.dp, horizontal = 6.dp)
+                            ) {
+                                Text("📍 ${place.name}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                if (place.subtitle.isNotBlank()) {
+                                    Text(place.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                }
+                            }
                             HorizontalDivider(color = Color(0xFF1E293B))
+                        }
+                    }
+                }
+            }
+        }
+
+        // SETTINGS MODAL (Cài đặt các tính năng)
+        if (showSettingsSheet) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.Center)
+                    .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
+                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("⚙️ Cài đặt Lái Xe Việt", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Xong",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { showSettingsSheet = false }.padding(4.dp)
+                    )
+                }
+                HorizontalDivider(color = Color(0xFF1E293B))
+                SettingsSwitchRow("🚗 Giả lập di chuyển (Kiểm tra tính năng)", isSimulating, onToggleSimulating)
+                SettingsSwitchRow("🔊 Giọng nói cảnh báo tiếng Việt", isVoiceEnabled, onToggleVoice)
+                SettingsSwitchRow("🚦 Lớp bản đồ giao thông 3 màu", showTrafficLayer, onToggleTraffic)
+                SettingsSwitchRow("📷 Camera phạt nguội & Biển báo", showCameraLayer, onToggleCameras)
+                SettingsSwitchRow("⚡ Trạm sạc EV & Cây xăng", showEvStations, onToggleEv)
+                SettingsSwitchRow("🚙 Chế độ đi theo đoàn", isConvoyEnabled, onToggleConvoy)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Ngưỡng báo quá tốc độ:", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0, 3, 5).forEach { m ->
+                            Box(
+                                modifier = Modifier
+                                    .background(if (speedWarningMargin == m) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                                    .clickable { onChangeSpeedMargin(m) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("+$m", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -421,20 +551,13 @@ private fun SmallFloatingButton(label: String, bg: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun LayerToggleRow(label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun SettingsSwitchRow(label: String, checked: Boolean, onToggle: () -> Unit) {
     Row(
-        modifier = Modifier
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().clickable { onToggle() },
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = Color.White, fontSize = 12.sp)
-        Text(
-            if (enabled) "BẬT" else "TẮT",
-            color = if (enabled) Color(0xFF34D399) else Color(0xFF64748B),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Text(label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = { onToggle() })
     }
 }
