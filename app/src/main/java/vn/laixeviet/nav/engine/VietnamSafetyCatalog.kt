@@ -1,0 +1,46 @@
+package vn.laixeviet.nav.engine
+
+object VietnamSafetyCatalog {
+    val nationwidePoints: List<SafetyPoint> = listOf(
+        // === NAM TRUNG BỘ (Bảo An, Khánh Hòa – Cam Ranh – Nha Trang) ===
+        SafetyPoint("nt_ba_1", "📷 Camera phạt nguội QL1A Bảo An", 11.6120, 108.9820, 28.0, 50, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("nt_pr_1", "🚦 Camera vượt đèn đỏ Ngã 5 Phủ Hà", 11.5685, 108.9912, 0.0, 50, SafetyCategory.CAMERA_DEN_DO),
+        SafetyPoint("nt_dl_1", "🎯 Camera tốc độ QL1A Du Long", 11.6950, 109.0210, 25.0, 80, SafetyCategory.CAMERA_TOC_DO),
+        SafetyPoint("kh_cl_1", "📹 Camera giao thông Cao tốc Cam Lâm", 11.7850, 109.0620, 28.0, 90, SafetyCategory.CAMERA_GIAO_THONG),
+        SafetyPoint("kh_ct_1", "🚸 Biển khu dân cư Cam Thịnh Đông", 11.8820, 109.1240, 22.0, 60, SafetyCategory.BIEN_BAO),
+        SafetyPoint("kh_cr_1", "🚦 Camera vượt đèn đỏ Ngã 3 Cam Ranh", 11.9980, 109.2150, 10.0, 60, SafetyCategory.CAMERA_DEN_DO),
+        SafetyPoint("kh_bd_1", "🎯 Camera tốc độ Đại lộ Nguyễn Tất Thành", 12.1450, 109.1880, 0.0, 80, SafetyCategory.CAMERA_TOC_DO),
+        SafetyPoint("kh_nt_1", "📷 Camera phạt nguội Mã Vòng Nha Trang", 12.2485, 109.1815, 0.0, 50, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("kh_nt_2", "🚦 Camera vượt đèn đỏ Trần Phú – Lê Thánh Tôn", 12.2388, 109.1967, 0.0, 50, SafetyCategory.CAMERA_DEN_DO),
+        SafetyPoint("kh_dc_1", "🚇 Hầm Đèo Cả (Giới hạn 60 km/h)", 12.8780, 109.3920, 0.0, 60, SafetyCategory.BIEN_BAO),
+
+        // === MIỀN BẮC (Hà Nội – Hải Phòng – Lạng Sơn – Nội Bài Lào Cai) ===
+        SafetyPoint("hn_nts", "📷 Camera phạt nguội Ngã tư Sở", 21.0033, 105.8201, 0.0, 50, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("hn_cg", "🚦 Camera vượt đèn đỏ Cầu Giấy", 21.0365, 105.7905, 0.0, 50, SafetyCategory.CAMERA_DEN_DO),
+        SafetyPoint("hn_vd3", "📹 Camera giao thông Vành đai 3", 20.9850, 105.8050, 0.0, 80, SafetyCategory.CAMERA_GIAO_THONG),
+        SafetyPoint("hn_tl", "🎯 Camera tốc độ Đại lộ Thăng Long", 21.0050, 105.7200, 0.0, 100, SafetyCategory.CAMERA_TOC_DO),
+        SafetyPoint("hn_hp1", "🎯 Camera tốc độ Cao tốc Hà Nội – Hải Phòng", 20.9200, 106.2500, 102.0, 120, SafetyCategory.CAMERA_TOC_DO),
+        SafetyPoint("hn_pv1", "📷 Camera phạt nguội Cao tốc Pháp Vân – Cầu Giẽ", 20.8950, 105.8620, 0.0, 100, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("nb_lc1", "📹 Camera giao thông Cao tốc Nội Bài – Lào Cai", 21.3100, 105.5800, 0.0, 100, SafetyCategory.CAMERA_GIAO_THONG),
+        SafetyPoint("ls_cl1", "🚸 Biển cảnh báo đèo dốc Chi Lăng (QL1A)", 21.6580, 106.5920, 0.0, 50, SafetyCategory.BIEN_BAO),
+
+        // === MIỀN TRUNG (Nghệ An – Huế – Đà Nẵng) ===
+        SafetyPoint("na_ql1", "📷 Camera phạt nguội QL1A TP. Vinh", 18.6796, 105.6813, 0.0, 60, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("hue_ql1", "🚦 Camera vượt đèn đỏ Hùng Vương – Huế", 16.4637, 107.5909, 0.0, 50, SafetyCategory.CAMERA_DEN_DO),
+        SafetyPoint("dn_hv", "🚇 Hầm Hải Vân (Giới hạn 60 km/h)", 16.1850, 108.1300, 145.0, 60, SafetyCategory.BIEN_BAO),
+        SafetyPoint("dn_nbh", "📷 Camera phạt nguội Ngã ba Huế – Đà Nẵng", 16.0650, 108.1810, 0.0, 50, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("dn_cr", "📹 Camera giao thông Cầu Rồng – Nguyễn Văn Linh", 16.0611, 108.2275, 0.0, 50, SafetyCategory.CAMERA_GIAO_THONG),
+        SafetyPoint("dn_cm8", "🎯 Camera tốc độ Cách Mạng Tháng 8", 16.0280, 108.2080, 0.0, 60, SafetyCategory.CAMERA_TOC_DO),
+
+        // === MIỀN NAM & TÂY NGUYÊN (TP.HCM – Đồng Nai – Cần Thơ – Đà Lạt) ===
+        SafetyPoint("hcm_as", "📷 Camera phạt nguội Nút giao An Sương", 10.8442, 106.6140, 0.0, 50, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("hcm_dbp", "🚦 Camera vượt đèn đỏ Điện Biên Phủ – Hàng Xanh", 10.8015, 106.7115, 0.0, 50, SafetyCategory.CAMERA_DEN_DO),
+        SafetyPoint("hcm_xlhn", "📹 Camera giao thông Xa lộ Hà Nội", 10.8250, 106.7620, 0.0, 60, SafetyCategory.CAMERA_GIAO_THONG),
+        SafetyPoint("hcm_nvl", "🎯 Camera tốc độ Nguyễn Văn Linh", 10.7285, 106.6950, 0.0, 70, SafetyCategory.CAMERA_TOC_DO),
+        SafetyPoint("hcm_lt1", "🚧 Trạm thu phí BOT Long Phước", 10.7932, 106.8420, 96.0, 60, SafetyCategory.BIEN_BAO),
+        SafetyPoint("hcm_lt2", "🎯 Camera tốc độ Cao tốc TP.HCM – Long Thành", 10.7850, 106.9050, 100.0, 120, SafetyCategory.CAMERA_TOC_DO),
+        SafetyPoint("hcm_tl", "📹 Camera giao thông Cao tốc TP.HCM – Trung Lương", 10.6350, 106.4520, 0.0, 100, SafetyCategory.CAMERA_GIAO_THONG),
+        SafetyPoint("ct_cau", "📷 Camera phạt nguội Cầu Cần Thơ", 10.0365, 105.8120, 0.0, 60, SafetyCategory.CAMERA_PHAT_NGUOI),
+        SafetyPoint("dl_pr", "🚸 Biển cảnh báo đèo Prenn – Đà Lạt", 11.8980, 108.4450, 0.0, 50, SafetyCategory.BIEN_BAO)
+    )
+}

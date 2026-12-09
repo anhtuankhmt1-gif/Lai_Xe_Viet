@@ -28,10 +28,12 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import vn.laixeviet.nav.car.CarNavState
 import vn.laixeviet.nav.engine.*
 import vn.laixeviet.nav.ui.CockpitOverlay
 import vn.laixeviet.nav.ui.ConvoyMember
 import vn.laixeviet.nav.ui.EvStation
+import vn.laixeviet.nav.ui.VoiceProfile
 import java.util.Locale
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
@@ -43,14 +45,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val defaultLon = 108.9736
     private val openFreeMap3DStyle = "https://tiles.openfreemap.org/styles/liberty"
 
-    private val baseSafetyPoints = listOf(
-        SafetyPoint("ba_ql1a", "📷 Camera phạt nguội QL1A Bảo An", 11.6120, 108.9820, 28.0, 50),
-        SafetyPoint("ba_cl_1", "📷 Camera Cao tốc Cam Lâm (90 km/h)", 11.7850, 109.0620, 28.0, 90),
-        SafetyPoint("cr_1", "🚦 Camera đèn đỏ Ngã 3 Cam Ranh", 11.9980, 109.2150, 10.0, 60),
-        SafetyPoint("hn_hp_1", "📷 Camera AI Cao tốc HN-HP", 20.9200, 106.2500, 102.0, 120),
-        SafetyPoint("dn_hv_1", "🚇 Hầm Hải Vân (60 km/h)", 16.1850, 108.1300, 145.0, 60),
-        SafetyPoint("hcm_lt_1", "🚧 Trạm BOT Long Phước", 10.7932, 106.8420, 96.0, 60)
-    )
+    private val baseSafetyPoints = VietnamSafetyCatalog.nationwidePoints
 
     private val convoyMembers = listOf(
         ConvoyMember("xe2", "Xe 2 · Anh Tuấn", 11.5930, 108.9710, 420),
@@ -92,50 +87,78 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var lastRerouteMs by remember { mutableLongStateOf(0L) }
             var lastSpeedWarnMs by remember { mutableLongStateOf(0L) }
             var isVoiceEnabled by remember { mutableStateOf(true) }
+            var voiceProfile by remember { mutableStateOf(VoiceProfile.NU_CHUAN) }
             var isConvoyEnabled by remember { mutableStateOf(false) }
             var showEvStations by remember { mutableStateOf(true) }
             var showTrafficLayer by remember { mutableStateOf(true) }
             var showCameraLayer by remember { mutableStateOf(true) }
             var isOffRoute by remember { mutableStateOf(false) }
             var pinnedLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-            var activeRoute by remember { mutableStateOf<NavRoute?>(null) }
+            var routes by remember { mutableStateOf<List<NavRoute>>(emptyList()) }
+            var selectedRouteIndex by remember { mutableIntStateOf(0) }
             var safetyPoints by remember { mutableStateOf(baseSafetyPoints) }
             var searchResults by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
             var isSearching by remember { mutableStateOf(false) }
             var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
             var spokenAlertId by remember { mutableStateOf<String?>(null) }
 
+            val activeRoute = routes.getOrNull(selectedRouteIndex)
             val (smoothLat, smoothLon) = kalman.update(carLat, carLon, highNoise = false)
 
-            val alerts = remember(smoothLat, smoothLon, carBearing, speedKmh, safetyPoints, showCameraLayer) {
-                if (!showCameraLayer) emptyList()
-                else {
-                    val cone = ForwardConeEngine.scan(smoothLat, smoothLon, carBearing, speedKmh.coerceAtLeast(40), safetyPoints)
-                    if (cone.isNotEmpty()) cone
-                    else safetyPoints.mapNotNull { pt ->
-                        val d = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon).toInt()
-                        if (d <= 600) ConeAlert(pt, d) else null
-                    }.sortedBy { it.distanceMeters }.take(2)
-                }
+            // Áp dụng giọng đọc đã chọn
+            LaunchedEffect(voiceProfile) {
+                tts?.setPitch(voiceProfile.pitch)
+                tts?.setSpeechRate(voiceProfile.rate)
             }
 
+            // Quét camera phạt nguội & biển báo gần nhất trong bán kính 2.5km
+            val alerts = remember(smoothLat, smoothLon, safetyPoints, showCameraLayer) {
+                if (!showCameraLayer) emptyList()
+                else safetyPoints.mapNotNull { pt ->
+                    val d = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon).toInt()
+                    if (d <= 2500) ConeAlert(pt, d) else null
+                }.sortedBy { it.distanceMeters }.take(2)
+            }
+
+            // Tự động tải camera & biển báo OSM quanh vị trí hiện tại
             LaunchedEffect(Unit) {
                 val osmPoints = RoutingClient.fetchOverpassSafetyPoints(defaultLat, defaultLon)
-                if (osmPoints.isNotEmpty()) safetyPoints = baseSafetyPoints + osmPoints
+                if (osmPoints.isNotEmpty()) safetyPoints = (baseSafetyPoints + osmPoints).distinctBy { it.id }
+            }
+
+            // Cập nhật giới hạn tốc độ động theo tên đường / chặng hiện tại & camera gần nhất
+            val currentStep = remember(smoothLat, smoothLon, activeRoute) {
+                activeRoute?.steps?.minByOrNull { RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
+            }
+            LaunchedEffect(currentStep, alerts) {
+                val nearestCam = alerts.firstOrNull()
+                if (nearestCam != null && nearestCam.distanceMeters <= 800) {
+                    speedLimit = nearestCam.point.speedLimitKmh
+                } else if (currentStep != null) {
+                    speedLimit = currentStep.speedLimitKmh
+                }
             }
 
             LaunchedEffect(alerts, isVoiceEnabled) {
                 val first = alerts.firstOrNull()
-                if (first != null && spokenAlertId != first.point.id) {
+                if (first != null && first.distanceMeters <= 1200 && spokenAlertId != first.point.id) {
                     spokenAlertId = first.point.id
-                    speedLimit = first.point.speedLimitKmh
                     if (isVoiceEnabled) {
                         tts?.speak("Phía trước ${first.distanceMeters} mét có ${first.point.title}", TextToSpeech.QUEUE_FLUSH, null, "cam")
                     }
                 }
             }
 
-            // Theo dõi GPS thực tế (chỉ di chuyển camera khi isFollowGps == true)
+            // Đồng bộ dữ liệu lên Android Auto
+            LaunchedEffect(currentStep, speedLimit) {
+                CarNavState.currentInstruction = currentStep?.instruction ?: "Đi thẳng theo tuyến đường"
+                CarNavState.speedLimitKmh = speedLimit
+                if (currentStep != null) {
+                    CarNavState.distanceMeters = RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
+                }
+            }
+
+            // Theo dõi GPS thực tế
             DisposableEffect(isNavigating, isSimulating) {
                 val hasFine = ContextCompat.checkSelfPermission(
                     this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION
@@ -174,9 +197,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         tts?.speak("Bạn đã đi lệch tuyến, đang tính toán lại đường đi", TextToSpeech.QUEUE_FLUSH, null, "reroute")
                                     }
                                     scope.launch {
-                                        val updated = RoutingClient.fetchRoadRoute(carLat, carLon, route.destLat, route.destLon, route.destinationName)
-                                        if (updated != null) {
-                                            activeRoute = updated
+                                        val updated = RoutingClient.fetchRoadRoutes(carLat, carLon, route.destLat, route.destLon, route.destinationName)
+                                        if (updated.isNotEmpty()) {
+                                            routes = updated
+                                            selectedRouteIndex = 0
                                             isOffRoute = false
                                         }
                                         isRerouting = false
@@ -208,15 +232,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onDispose { fusedLocationClient.removeLocationUpdates(callback) }
             }
 
-            // Chế độ giả lập di chuyển dọc tuyến đường để kiểm tra tính năng
+            // Chế độ giả lập di chuyển
             LaunchedEffect(isSimulating, activeRoute) {
                 if (!isSimulating) return@LaunchedEffect
-                var simRoute = activeRoute
-                if (simRoute == null) {
-                    simRoute = RoutingClient.fetchRoadRoute(carLat, carLon, 11.9980, 109.2150, "Cam Ranh (Giả lập)")
-                    if (simRoute != null) activeRoute = simRoute
+                if (routes.isEmpty()) {
+                    val fetched = RoutingClient.fetchRoadRoutes(carLat, carLon, 11.9980, 109.2150, "Cam Ranh (Giả lập)")
+                    if (fetched.isNotEmpty()) {
+                        routes = fetched
+                        selectedRouteIndex = 0
+                    }
                 }
-                val pts = simRoute?.coordinates ?: return@LaunchedEffect
+                val pts = routes.getOrNull(selectedRouteIndex)?.coordinates ?: return@LaunchedEffect
                 if (pts.size < 2) return@LaunchedEffect
 
                 while (isSimulating) {
@@ -249,16 +275,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            // Cập nhật các lớp bản đồ MapLibre
-            LaunchedEffect(activeRoute, safetyPoints, pinnedLocation, isConvoyEnabled, showEvStations, showTrafficLayer, showCameraLayer, smoothLat, smoothLon, mapRef) {
+            // Cập nhật MapLibre layers (vẽ cả tuyến chính + tuyến thay thế + mật độ giao thông + camera)
+            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, pinnedLocation, isConvoyEnabled, showEvStations, showTrafficLayer, showCameraLayer, smoothLat, smoothLon, mapRef) {
                 mapRef?.getStyle { style ->
                     style.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(buildFeatureCollection(listOf(smoothLat to smoothLon)))
                     style.getSourceAs<GeoJsonSource>("pin-source")?.setGeoJson(
                         if (pinnedLocation != null) buildFeatureCollection(listOf(pinnedLocation!!)) else emptyFeatureCollection()
                     )
-                    style.getSourceAs<GeoJsonSource>("camera-source")?.setGeoJson(
-                        if (showCameraLayer) buildFeatureCollection(safetyPoints.map { it.lat to it.lon }) else emptyFeatureCollection()
+                    val activePts = if (showCameraLayer) safetyPoints else emptyList()
+                    style.getSourceAs<GeoJsonSource>("cam-phat-nguoi-src")?.setGeoJson(
+                        buildFeatureCollection(activePts.filter { it.category == SafetyCategory.CAMERA_PHAT_NGUOI }.map { it.lat to it.lon })
                     )
+                    style.getSourceAs<GeoJsonSource>("cam-toc-do-src")?.setGeoJson(
+                        buildFeatureCollection(activePts.filter { it.category == SafetyCategory.CAMERA_TOC_DO }.map { it.lat to it.lon })
+                    )
+                    style.getSourceAs<GeoJsonSource>("cam-den-do-src")?.setGeoJson(
+                        buildFeatureCollection(activePts.filter { it.category == SafetyCategory.CAMERA_DEN_DO }.map { it.lat to it.lon })
+                    )
+                    style.getSourceAs<GeoJsonSource>("cam-gt-src")?.setGeoJson(
+                        buildFeatureCollection(activePts.filter { it.category == SafetyCategory.CAMERA_GIAO_THONG }.map { it.lat to it.lon })
+                    )
+                    style.getSourceAs<GeoJsonSource>("bien-bao-src")?.setGeoJson(
+                        buildFeatureCollection(activePts.filter { it.category == SafetyCategory.BIEN_BAO }.map { it.lat to it.lon })
+                    )
+
+                    val altSegs = routes.mapIndexedNotNull { idx, r -> if (idx != selectedRouteIndex) r.coordinates else null }
+                    style.getSourceAs<GeoJsonSource>("alt-route-source")?.setGeoJson(buildMultiLineLatLon(altSegs))
 
                     val routeCoords = activeRoute?.coordinates.orEmpty()
                     style.getSourceAs<GeoJsonSource>("route-source")?.setGeoJson(
@@ -297,13 +339,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            val currentStep = remember(smoothLat, smoothLon, activeRoute) {
-                activeRoute?.steps?.minByOrNull { RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
-            }
             val turnText = currentStep?.instruction ?: "Nhấn giữ bản đồ để ghim hoặc bấm Tìm đường"
             val stepDistText = if (currentStep != null) {
                 val d = RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
-                if (d >= 1000) String.format("Còn %.1f km", d / 1000.0) else "Còn $d m"
+                if (d >= 1000) String.format("Còn %.1f km · Giới hạn %d km/h", d / 1000.0, speedLimit) else "Còn $d m · Giới hạn $speedLimit km/h"
             } else if (isFollowGps) "Đang bám vị trí GPS" else "Đang xem bản đồ tự do"
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -324,9 +363,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     true
                                 }
                                 map.setStyle(openFreeMap3DStyle) { style ->
+                                    style.addSource(GeoJsonSource("alt-route-source", emptyFeatureCollection()))
+                                    style.addLayer(LineLayer("alt-route-layer", "alt-route-source").withProperties(
+                                        PropertyFactory.lineWidth(6f), PropertyFactory.lineColor("#64748B"), PropertyFactory.lineOpacity(0.6f)
+                                    ))
                                     style.addSource(GeoJsonSource("route-source", emptyFeatureCollection()))
                                     style.addLayer(LineLayer("route-layer", "route-source").withProperties(
-                                        PropertyFactory.lineWidth(9f), PropertyFactory.lineColor("#1D4ED8"), PropertyFactory.lineOpacity(0.55f)
+                                        PropertyFactory.lineWidth(9f), PropertyFactory.lineColor("#1D4ED8"), PropertyFactory.lineOpacity(0.6f)
                                     ))
                                     style.addSource(GeoJsonSource("traffic-green-source", emptyFeatureCollection()))
                                     style.addLayer(LineLayer("traffic-green-layer", "traffic-green-source").withProperties(
@@ -340,11 +383,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     style.addLayer(LineLayer("traffic-red-layer", "traffic-red-source").withProperties(
                                         PropertyFactory.lineWidth(5f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f)
                                     ))
-                                    style.addSource(GeoJsonSource("camera-source", buildFeatureCollection(safetyPoints.map { it.lat to it.lon })))
-                                    style.addLayer(CircleLayer("camera-layer", "camera-source").withProperties(
-                                        PropertyFactory.circleRadius(8f), PropertyFactory.circleColor("#EF4444"),
-                                        PropertyFactory.circleStrokeWidth(2.5f), PropertyFactory.circleStrokeColor("#FFFFFF")
-                                    ))
+                                    listOf(
+                                        Triple("cam-phat-nguoi-src", "cam-phat-nguoi-layer", "#EF4444"),
+                                        Triple("cam-toc-do-src", "cam-toc-do-layer", "#F97316"),
+                                        Triple("cam-den-do-src", "cam-den-do-layer", "#E11D48"),
+                                        Triple("cam-gt-src", "cam-gt-layer", "#8B5CF6"),
+                                        Triple("bien-bao-src", "bien-bao-layer", "#F59E0B")
+                                    ).forEach { (srcId, layerId, hex) ->
+                                        style.addSource(GeoJsonSource(srcId, emptyFeatureCollection()))
+                                        style.addLayer(CircleLayer(layerId, srcId).withProperties(
+                                            PropertyFactory.circleRadius(8f), PropertyFactory.circleColor(hex),
+                                            PropertyFactory.circleStrokeWidth(2.5f), PropertyFactory.circleStrokeColor("#FFFFFF")
+                                        ))
+                                    }
                                     style.addSource(GeoJsonSource("convoy-source", emptyFeatureCollection()))
                                     style.addLayer(CircleLayer("convoy-layer", "convoy-source").withProperties(
                                         PropertyFactory.circleRadius(7f), PropertyFactory.circleColor("#6366F1"),
@@ -382,7 +433,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     safetyScore = safetyScore,
                     turnText = turnText,
                     nextStepDistText = stepDistText,
-                    activeRoute = activeRoute,
+                    routes = routes,
+                    selectedRouteIndex = selectedRouteIndex,
                     alerts = alerts,
                     pinnedLocation = pinnedLocation,
                     isHudMode = isHudMode,
@@ -393,6 +445,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     isRerouting = isRerouting,
                     isOffRoute = isOffRoute,
                     isVoiceEnabled = isVoiceEnabled,
+                    voiceProfile = voiceProfile,
                     isConvoyEnabled = isConvoyEnabled,
                     showEvStations = showEvStations,
                     showTrafficLayer = showTrafficLayer,
@@ -408,27 +461,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                     onSelectDestination = { place ->
                         scope.launch {
-                            val newRoute = RoutingClient.fetchRoadRoute(carLat, carLon, place.lat, place.lon, place.name)
-                            if (newRoute != null) {
-                                activeRoute = newRoute
+                            val fetched = RoutingClient.fetchRoadRoutes(carLat, carLon, place.lat, place.lon, place.name)
+                            if (fetched.isNotEmpty()) {
+                                routes = fetched
+                                selectedRouteIndex = 0
                                 simIndex = 0
                                 isNavigating = true
                                 isOffRoute = false
                                 isFollowGps = true
                                 if (isVoiceEnabled) {
-                                    tts?.speak("Bắt đầu dẫn đường tới ${place.name}", TextToSpeech.QUEUE_FLUSH, null, "nav")
+                                    tts?.speak("Tìm thấy ${fetched.size} tuyến đường tới ${place.name}", TextToSpeech.QUEUE_FLUSH, null, "nav")
                                 }
-                                val osmPts = RoutingClient.fetchOverpassSafetyPoints(carLat, carLon)
-                                if (osmPts.isNotEmpty()) safetyPoints = baseSafetyPoints + osmPts
+                                val osmPts = RoutingClient.fetchOverpassSafetyPoints((carLat + place.lat) / 2, (carLon + place.lon) / 2)
+                                if (osmPts.isNotEmpty()) safetyPoints = (safetyPoints + osmPts).distinctBy { it.id }
                             }
                         }
+                    },
+                    onSelectRouteIndex = { idx ->
+                        selectedRouteIndex = idx
+                        simIndex = 0
                     },
                     onRouteToPin = {
                         val pin = pinnedLocation ?: return@CockpitOverlay
                         scope.launch {
-                            val newRoute = RoutingClient.fetchRoadRoute(carLat, carLon, pin.first, pin.second, "Điểm đã ghim")
-                            if (newRoute != null) {
-                                activeRoute = newRoute
+                            val fetched = RoutingClient.fetchRoadRoutes(carLat, carLon, pin.first, pin.second, "Điểm đã ghim")
+                            if (fetched.isNotEmpty()) {
+                                routes = fetched
+                                selectedRouteIndex = 0
                                 simIndex = 0
                                 isNavigating = true
                                 isOffRoute = false
@@ -458,6 +517,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                     },
                     onToggleVoice = { isVoiceEnabled = !isVoiceEnabled },
+                    onSelectVoiceProfile = { voiceProfile = it },
+                    onTestVoice = {
+                        tts?.setPitch(voiceProfile.pitch)
+                        tts?.setSpeechRate(voiceProfile.rate)
+                        tts?.speak("Xin chào, tôi là trợ lý dẫn đường Lái Xe Việt", TextToSpeech.QUEUE_FLUSH, null, "test")
+                    },
                     onToggleTraffic = { showTrafficLayer = !showTrafficLayer },
                     onToggleCameras = { showCameraLayer = !showCameraLayer },
                     onToggleEv = { showEvStations = !showEvStations },
