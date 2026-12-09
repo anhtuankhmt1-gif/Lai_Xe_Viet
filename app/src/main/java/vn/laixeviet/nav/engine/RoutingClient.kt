@@ -430,7 +430,7 @@ object RoutingClient {
                         title = title,
                         lat = st.lat,
                         lon = st.lon,
-                        kmMarker = 0.0,
+                        bearingDeg = 0.0,
                         speedLimitKmh = st.speedLimitKmh,
                         category = SafetyCategory.BIEN_BAO
                     )
