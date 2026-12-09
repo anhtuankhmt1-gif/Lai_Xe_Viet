@@ -11,6 +11,12 @@ enum class RouteLineColorMode(val label: String, val hexColor: String) {
     BLUE("Xanh dương", "#1D4ED8")
 }
 
+enum class VehicleType(val label: String, val speedOffsetKmh: Int) {
+    CAR("Ô tô con", 0),
+    BUS_TRUCK_SMALL("Khách / Tải nhỏ", -10),
+    TRUCK_HEAVY("Tải nặng / Cont", -20)
+}
+
 enum class MapStyleMode(val label: String) {
     LIGHT_3D("3D Sáng"),
     DARK_NIGHT("Ban đêm"),
@@ -21,9 +27,13 @@ data class AppSettings(
     // Cài đặt bản đồ
     val mapStyleMode: MapStyleMode = MapStyleMode.LIGHT_3D,
     val is3dPerspective: Boolean = true,
+    val offlineModeEnabled: Boolean = false,
+    val autoCacheRouteTiles: Boolean = true,
     // Cài đặt cảnh báo
     val dingOnAlert: Boolean = true,
     val showCameraLayer: Boolean = true,
+    val vehicleType: VehicleType = VehicleType.CAR,
+    val peakHourRestrictions: Boolean = true,
     val speedWarningMargin: Int = 0,
     // Cài đặt dẫn đường
     val turnAnnounceMeters: Int = 50,
