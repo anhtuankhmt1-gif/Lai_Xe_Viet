@@ -41,6 +41,13 @@ object VietnamSafetyCatalog {
         SafetyPoint("hcm_lt2", "🎯 Camera tốc độ Cao tốc TP.HCM – Long Thành", 10.7850, 106.9050, 100.0, 120, SafetyCategory.CAMERA_TOC_DO),
         SafetyPoint("hcm_tl", "📹 Camera giao thông Cao tốc TP.HCM – Trung Lương", 10.6350, 106.4520, 0.0, 100, SafetyCategory.CAMERA_GIAO_THONG),
         SafetyPoint("ct_cau", "📷 Camera phạt nguội Cầu Cần Thơ", 10.0365, 105.8120, 0.0, 60, SafetyCategory.CAMERA_PHAT_NGUOI),
-        SafetyPoint("dl_pr", "🚸 Biển cảnh báo đèo Prenn – Đà Lạt", 11.8980, 108.4450, 0.0, 50, SafetyCategory.BIEN_BAO)
+        SafetyPoint("dl_pr", "🚸 Biển cảnh báo đèo Prenn – Đà Lạt", 11.8980, 108.4450, 0.0, 50, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_pr_ba", "🚸 Biển khu dân cư P. Bảo An (50 km/h)", 11.5960, 108.9740, 0.0, 50, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_ql1_pr", "🛑 Biển giới hạn tốc độ 60 km/h QL1A Phan Rang", 11.5750, 108.9850, 0.0, 60, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_cl_vh", "🛑 Biển tốc độ tối đa 90 km/h Cao tốc Cam Lâm", 11.8250, 109.0850, 0.0, 90, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_nt_kdc", "🚸 Biển khu dân cư cửa ngõ Nha Trang (50 km/h)", 12.2220, 109.1650, 0.0, 50, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_hn_kdc", "🚸 Biển khu dân cư Giải Phóng – Hà Nội (50 km/h)", 20.9750, 105.8410, 0.0, 50, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_hcm_kdc", "🚸 Biển khu dân cư Mai Chí Thọ – TP.HCM (60 km/h)", 10.7820, 106.7420, 0.0, 60, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_dn_cv", "⚠️ Biển cấm vượt Cầu Thuận Phước – Đà Nẵng", 16.0950, 108.2210, 0.0, 50, SafetyCategory.BIEN_BAO)
     )
 }

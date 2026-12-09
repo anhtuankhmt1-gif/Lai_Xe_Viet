@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Looper
+import android.view.Gravity
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var recentSearches by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
             var isSearching by remember { mutableStateOf(false) }
             var appliedStyleMode by remember { mutableStateOf(MapStyleMode.LIGHT_3D) }
+            var mapZoomLevel by remember { mutableDoubleStateOf(16.0) }
             var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
             var mapViewRef by remember { mutableStateOf<MapView?>(null) }
             var spokenAlertId by remember { mutableStateOf<String?>(null) }
@@ -241,7 +243,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 isFollowGps = true
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(16.5).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
+                        CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(mapZoomLevel).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
                     )
                 )
             }
@@ -249,7 +251,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val cameraAlerts = remember(smoothLat, smoothLon, safetyPoints, settings.showCameraLayer) {
                 if (!settings.showCameraLayer) emptyList()
                 else safetyPoints
-                    .filter { it.category != SafetyCategory.BIEN_BAO }
                     .mapNotNull { pt ->
                         val d = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon).toInt()
                         if (d <= 2000) ConeAlert(pt, d) else null
@@ -489,7 +490,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (isFollowGps) {
                             mapRef?.animateCamera(
                                 CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).tilt(if (settings.is3dPerspective) 55.0 else 0.0).zoom(16.5).build()
+                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).tilt(if (settings.is3dPerspective) 55.0 else 0.0).zoom(mapZoomLevel).build()
                                 )
                             )
                         }
@@ -529,15 +530,40 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val pts = routes.getOrNull(selectedRouteIndex)?.coordinates ?: return@LaunchedEffect
                 if (pts.size < 2) return@LaunchedEffect
 
+                var segOffsetMeters = 0.0
                 while (isSimulating) {
                     val currentPts = routes.getOrNull(selectedRouteIndex)?.coordinates ?: pts
                     if (currentPts.size < 2) break
-                    val idx = simIndex.coerceIn(0, currentPts.lastIndex - 1)
+                    var idx = simIndex.coerceIn(0, currentPts.lastIndex - 1)
                     val (aLat, aLon) = currentPts[idx]
                     val (bLat, bLon) = currentPts[idx + 1]
-                    carLat = aLat
-                    carLon = aLon
-                    carBearing = RoutingClient.bearingBetween(aLat, aLon, bLat, bLon)
+                    val segLenMeters = RoutingClient.haversineMeters(aLat, aLon, bLat, bLon).coerceAtLeast(1.0)
+
+                    val stepMeters = (simSpeedKmh.coerceAtLeast(10) / 3.6) * 0.05
+                    segOffsetMeters += stepMeters
+                    while (segOffsetMeters >= segLenMeters && idx + 1 < currentPts.lastIndex) {
+                        segOffsetMeters -= segLenMeters
+                        idx++
+                        simIndex = idx
+                    }
+                    if (idx >= currentPts.lastIndex) {
+                        idx = 0
+                        simIndex = 0
+                        segOffsetMeters = 0.0
+                    }
+
+                    val (p1Lat, p1Lon) = currentPts[idx]
+                    val (p2Lat, p2Lon) = currentPts[(idx + 1).coerceAtMost(currentPts.lastIndex)]
+                    val len = RoutingClient.haversineMeters(p1Lat, p1Lon, p2Lat, p2Lon).coerceAtLeast(1.0)
+                    val frac = (segOffsetMeters / len).coerceIn(0.0, 1.0)
+
+                    val curLat = p1Lat + (p2Lat - p1Lat) * frac
+                    val curLon = p1Lon + (p2Lon - p1Lon) * frac
+                    val targetBearing = RoutingClient.bearingBetween(p1Lat, p1Lon, p2Lat, p2Lon)
+                    var diff = (targetBearing - carBearing + 540.0) % 360.0 - 180.0
+                    carBearing = (carBearing + diff * 0.25 + 360.0) % 360.0
+                    carLat = curLat
+                    carLon = curLon
                     speedKmh = simSpeedKmh + settings.gpsSpeedOffsetKmh
 
                     val now = System.currentTimeMillis()
@@ -548,19 +574,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
 
                     if (isFollowGps) {
-                        mapRef?.animateCamera(
+                        mapRef?.moveCamera(
                             CameraUpdateFactory.newCameraPosition(
                                 CameraPosition.Builder()
-                                    .target(LatLng(aLat, aLon))
+                                    .target(LatLng(curLat, curLon))
                                     .bearing(carBearing)
                                     .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
-                                    .zoom(16.5)
+                                    .zoom(mapZoomLevel)
                                     .build()
                             )
                         )
                     }
-                    simIndex = if (idx + 2 < currentPts.size) idx + 1 else 0
-                    delay(650L)
+                    delay(50L)
                 }
             }
 
@@ -571,7 +596,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (pinnedLocation != null) buildFeatureCollection(listOf(pinnedLocation!!)) else emptyFeatureCollection()
                     )
 
-                    val camPts = if (settings.showCameraLayer) safetyPoints.filter { it.category != SafetyCategory.BIEN_BAO } else emptyList()
+                    val camPts = if (settings.showCameraLayer) safetyPoints else emptyList()
+                    style.getSourceAs<GeoJsonSource>("bien-bao-src")?.setGeoJson(
+                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.BIEN_BAO }.map { it.lat to it.lon })
+                    )
                     style.getSourceAs<GeoJsonSource>("cam-phat-nguoi-src")?.setGeoJson(
                         buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_PHAT_NGUOI }.map { it.lat to it.lon })
                     )
@@ -654,7 +682,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     Triple("cam-phat-nguoi-src", "cam-phat-nguoi-layer", "#EF4444"),
                     Triple("cam-toc-do-src", "cam-toc-do-layer", "#F97316"),
                     Triple("cam-den-do-src", "cam-den-do-layer", "#E11D48"),
-                    Triple("cam-gt-src", "cam-gt-layer", "#8B5CF6")
+                    Triple("cam-gt-src", "cam-gt-layer", "#8B5CF6"),
+                    Triple("bien-bao-src", "bien-bao-layer", "#FACC15")
                 ).forEach { (srcId, layerId, hex) ->
                     style.addSource(GeoJsonSource(srcId, emptyFeatureCollection()))
                     style.addLayer(CircleLayer(layerId, srcId).withProperties(
@@ -733,7 +762,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                             getMapAsync { map ->
                                 mapRef = map
+                                val density = resources.displayMetrics.density
+                                map.setMinZoomPreference(4.0)
+                                map.setMaxZoomPreference(21.0)
                                 map.uiSettings.isCompassEnabled = true
+                                map.uiSettings.setCompassGravity(Gravity.TOP or Gravity.END)
+                                map.uiSettings.setCompassMargins(0, (148 * density).toInt(), (14 * density).toInt(), 0)
+                                map.uiSettings.isZoomGesturesEnabled = true
+                                map.uiSettings.isTiltGesturesEnabled = true
+                                map.uiSettings.isRotateGesturesEnabled = true
+                                map.addOnCameraIdleListener {
+                                    mapZoomLevel = map.cameraPosition.zoom
+                                }
                                 map.addOnCameraMoveStartedListener { reason ->
                                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                                         isFollowGps = false
@@ -856,16 +896,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (isFollowGps) {
                             mapRef?.animateCamera(
                                 CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(16.5).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
+                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(mapZoomLevel).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
                                 )
                             )
                         }
                     },
                     onZoomIn = {
-                        mapRef?.animateCamera(CameraUpdateFactory.zoomIn())
+                        mapZoomLevel = (mapZoomLevel + 1.5).coerceIn(4.0, 21.0)
+                        mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
                     },
                     onZoomOut = {
-                        mapRef?.animateCamera(CameraUpdateFactory.zoomOut())
+                        mapZoomLevel = (mapZoomLevel - 1.5).coerceIn(4.0, 21.0)
+                        mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
                     },
                     onCycleMapStyle = {
                         val next = when (settings.mapStyleMode) {

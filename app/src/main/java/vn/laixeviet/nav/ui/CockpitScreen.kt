@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -125,18 +126,17 @@ fun CockpitOverlay(
 ) {
     val activeRoute = routes.getOrNull(selectedRouteIndex)
     val isOver = speedKmh > speedLimitKmh + settings.speedWarningMargin
-    var showSearchSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var activeSettingsTab by remember { mutableStateOf(SettingsTab.ALERTS) }
     var showRouteDetailsSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf("") }
     var aiInputText by remember { mutableStateOf("") }
 
-    LaunchedEffect(searchText, showSearchSheet) {
-        if (showSearchSheet && searchText.trim().length >= 2) {
+    LaunchedEffect(aiInputText, showAiSheet) {
+        val q = aiInputText.trim()
+        if (showAiSheet && q.length >= 2 && !q.endsWith("?")) {
             delay(250L)
-            onSearchQuery(searchText)
+            onSearchQuery(q)
         }
     }
 
@@ -230,11 +230,11 @@ fun CockpitOverlay(
                     }
                     Box(
                         modifier = Modifier
-                            .background(Color(0xFF047857), RoundedCornerShape(10.dp))
-                            .clickable { showSearchSheet = true }
+                            .background(Color(0xFF4F46E5), RoundedCornerShape(10.dp))
+                            .clickable { showAiSheet = true }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        Text("🔍 Tìm", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("🤖 Tìm & AI", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -361,7 +361,7 @@ fun CockpitOverlay(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xEED97706), RoundedCornerShape(12.dp))
+                        .background(if (alert.point.category == SafetyCategory.BIEN_BAO) Color(0xEEB45309) else Color(0xEED97706), RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -449,7 +449,6 @@ fun CockpitOverlay(
                         ) { Text("Xóa", color = Color.White, fontSize = 11.sp) }
                         Button(
                             onClick = {
-                                showSearchSheet = false
                                 showRouteDetailsSheet = false
                                 showSettingsSheet = false
                                 showAiSheet = false
@@ -531,87 +530,201 @@ fun CockpitOverlay(
             }
         }
 
-        // AI ASSISTANT MODAL
+        // UNIFIED AI ASSISTANT + NATIONWIDE SEARCH (TAP OUTSIDE TO MINIMIZE)
         if (showAiSheet) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-                    .align(Alignment.Center)
-                    .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
-                    .border(1.dp, Color(0xFF818CF8), RoundedCornerShape(20.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showAiSheet = false }
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .align(Alignment.TopCenter)
+                        .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
+                        .border(1.dp, Color(0xFF818CF8), RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("🤖 Trợ lý AI Lái Xe Việt", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Đóng", color = Color(0xFF94A3B8), fontSize = 13.sp, modifier = Modifier.clickable { showAiSheet = false }.padding(4.dp))
-                }
-                Button(
-                    onClick = {
-                        showAiSheet = false
-                        onStartVoiceCommand()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5))
-                ) {
-                    Text("🎙️ Nói lệnh tìm đường hoặc hỏi AI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = aiInputText,
-                        onValueChange = { aiInputText = it },
-                        placeholder = { Text("Hoặc nhập lệnh: Tìm đường đi Đà Lạt...", fontSize = 12.sp) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF818CF8),
-                            unfocusedBorderColor = Color(0xFF475569)
-                        )
-                    )
-                    Button(
-                        onClick = {
-                            if (aiInputText.isNotBlank()) {
-                                onSubmitAiCommand(aiInputText)
-                                aiInputText = ""
-                                showAiSheet = false
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
-                    ) { Text("Gửi", color = Color.White, fontSize = 12.sp) }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        "Tìm đường đi Nha Trang",
-                        "Phía trước có camera không?",
-                        "Giới hạn tốc độ hiện tại?",
-                        "Trạm thu phí phía trước?",
-                        "Tránh trạm thu phí"
-                    ).forEach { prompt ->
-                        Box(
-                            modifier = Modifier
-                                .background(Color(0xFF1E1B4B), RoundedCornerShape(8.dp))
-                                .border(1.dp, Color(0xFF4F46E5), RoundedCornerShape(8.dp))
-                                .clickable {
-                                    onSubmitAiCommand(prompt)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🤖 Trợ lý AI & Tìm đường toàn quốc", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Thu nhỏ", color = Color(0xFF94A3B8), fontSize = 12.sp,
+                            modifier = Modifier.clickable { showAiSheet = false }.padding(4.dp))
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = aiInputText,
+                            onValueChange = { aiInputText = it },
+                            placeholder = { Text("Nhập địa điểm, tọa độ, hoặc hỏi AI...", fontSize = 12.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                if (aiInputText.isNotBlank()) {
+                                    onSubmitAiCommand(aiInputText)
+                                    aiInputText = ""
                                     showAiSheet = false
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(prompt, color = Color(0xFFC7D2FE), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }),
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF818CF8),
+                                unfocusedBorderColor = Color(0xFF475569)
+                            )
+                        )
+                        Button(
+                            onClick = {
+                                showAiSheet = false
+                                onStartVoiceCommand()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        ) { Text("🎙️", color = Color.White, fontSize = 14.sp) }
+                        Button(
+                            onClick = {
+                                if (aiInputText.isNotBlank()) {
+                                    onSubmitAiCommand(aiInputText)
+                                    aiInputText = ""
+                                    showAiSheet = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        ) { Text(if (isSearching) "..." else "Đi", color = Color.White, fontSize = 12.sp) }
+                    }
+
+                    // Lệnh AI nhanh
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "Phía trước có camera không?",
+                            "Giới hạn tốc độ hiện tại?",
+                            "Trạm thu phí phía trước?",
+                            "Tránh trạm thu phí"
+                        ).forEach { prompt ->
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0xFF1E1B4B), RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color(0xFF4F46E5), RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onSubmitAiCommand(prompt)
+                                        showAiSheet = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(prompt, color = Color(0xFFC7D2FE), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    // Danh mục tìm kiếm nhanh quanh xe
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            Triple("fuel", "Trạm xăng", "⛽ Trạm xăng"),
+                            Triple("charging_station", "Trạm sạc EV", "⚡ Sạc EV"),
+                            Triple("parking", "Bãi đỗ xe", "🅿️ Bãi đỗ"),
+                            Triple("restaurant", "Quán ăn", "🍜 Quán ăn"),
+                            Triple("hospital", "Bệnh viện", "🏥 Bệnh viện")
+                        ).forEach { (tag, lbl, chipText) ->
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0xFF064E3B), RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color(0xFF10B981), RoundedCornerShape(8.dp))
+                                    .clickable { onSearchCategory(tag, lbl) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Text(chipText, color = Color(0xFFA7F3D0), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+
+                    // Điểm đến nhanh toàn quốc
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            SearchPlace("TP. Hồ Chí Minh", 10.7756, 106.7019, "Miền Nam"),
+                            SearchPlace("Hà Nội", 21.0245, 105.8412, "Miền Bắc"),
+                            SearchPlace("Đà Nẵng", 16.0680, 108.2210, "Miền Trung"),
+                            SearchPlace("Nha Trang", 12.2450, 109.1917, "Khánh Hòa"),
+                            SearchPlace("Cam Ranh", 11.9980, 109.2150, "Khánh Hòa"),
+                            SearchPlace("Đà Lạt", 11.9400, 108.4375, "Lâm Đồng"),
+                            SearchPlace("Cần Thơ", 10.0370, 105.7880, "Miền Tây")
+                        ).forEach { preset ->
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onSelectDestination(preset)
+                                        showAiSheet = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Text(preset.name, color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+
+                    if (aiInputText.isBlank() && searchResults.isEmpty() && recentSearches.isNotEmpty()) {
+                        Text("Tìm gần đây:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        LazyColumn(modifier = Modifier.heightIn(max = 140.dp)) {
+                            items(recentSearches) { place ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSelectDestination(place)
+                                            showAiSheet = false
+                                        }
+                                        .padding(vertical = 6.dp, horizontal = 6.dp)
+                                ) {
+                                    Text("🕒 ${place.name}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    if (place.subtitle.isNotBlank()) Text(place.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                }
+                                HorizontalDivider(color = Color(0xFF1E293B))
+                            }
+                        }
+                    }
+
+                    if (isSearching && searchResults.isEmpty()) {
+                        Text("⏳ Đang tìm kiếm toàn quốc...", color = Color(0xFF93C5FD), fontSize = 12.sp)
+                    } else if (searchResults.isNotEmpty()) {
+                        LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
+                            items(searchResults) { place ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSelectDestination(place)
+                                            showAiSheet = false
+                                        }
+                                        .padding(vertical = 7.dp, horizontal = 6.dp)
+                                ) {
+                                    Text("📍 ${place.name}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    if (place.subtitle.isNotBlank()) Text(place.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                }
+                                HorizontalDivider(color = Color(0xFF1E293B))
+                            }
                         }
                     }
                 }
@@ -691,158 +804,6 @@ fun CockpitOverlay(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
                 ) {
                     Text("🧭 Bắt đầu dẫn đường tuyến này", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // NATIONWIDE SEARCH MODAL (WITH IME PADDING & INSTANT LOCAL + ONLINE SEARCH)
-        if (showSearchSheet) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-                    .align(Alignment.TopCenter)
-                    .background(Color(0xFA0F172A), RoundedCornerShape(18.dp))
-                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Tìm đường toàn quốc (63 tỉnh/thành)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("Đóng", color = Color(0xFF94A3B8), fontSize = 13.sp, modifier = Modifier.clickable { showSearchSheet = false }.padding(4.dp))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        placeholder = { Text("Nhập địa danh, đường, tỉnh...", fontSize = 13.sp) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { onSearchQuery(searchText) }),
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFF3B82F6),
-                            unfocusedBorderColor = Color(0xFF475569)
-                        )
-                    )
-                    Button(
-                        onClick = {
-                            showSearchSheet = false
-                            onStartVoiceCommand()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                    ) { Text("🎙️", color = Color.White, fontSize = 14.sp) }
-                    Button(
-                        onClick = { onSearchQuery(searchText) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                    ) { Text(if (isSearching) "..." else "Tìm", color = Color.White, fontSize = 12.sp) }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        SearchPlace("TP. Hồ Chí Minh", 10.7756, 106.7019, "Miền Nam"),
-                        SearchPlace("Hà Nội", 21.0245, 105.8412, "Miền Bắc"),
-                        SearchPlace("Đà Nẵng", 16.0680, 108.2210, "Miền Trung"),
-                        SearchPlace("Nha Trang", 12.2450, 109.1917, "Khánh Hòa"),
-                        SearchPlace("Cam Ranh", 11.9980, 109.2150, "Khánh Hòa"),
-                        SearchPlace("Đà Lạt", 11.9400, 108.4375, "Lâm Đồng"),
-                        SearchPlace("Cần Thơ", 10.0370, 105.7880, "Miền Tây"),
-                        SearchPlace("Hải Phòng", 20.8650, 106.6830, "Miền Bắc")
-                    ).forEach { preset ->
-                        Box(
-                            modifier = Modifier
-                                .background(Color(0xFF1E293B), RoundedCornerShape(8.dp))
-                                .clickable {
-                                    onSelectDestination(preset)
-                                    showSearchSheet = false
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text(preset.name, color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
-                    }
-                }
-
-                // Danh mục tìm kiếm nhanh quanh xe (học hỏi Google Maps & Vietmap Live)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        Triple("fuel", "Trạm xăng", "⛽ Trạm xăng"),
-                        Triple("charging_station", "Trạm sạc EV", "⚡ Sạc EV"),
-                        Triple("parking", "Bãi đỗ xe", "🅿️ Bãi đỗ"),
-                        Triple("restaurant", "Quán ăn", "🍜 Quán ăn"),
-                        Triple("hospital", "Bệnh viện", "🏥 Bệnh viện")
-                    ).forEach { (tag, lbl, chipText) ->
-                        Box(
-                            modifier = Modifier
-                                .background(Color(0xFF064E3B), RoundedCornerShape(8.dp))
-                                .border(1.dp, Color(0xFF10B981), RoundedCornerShape(8.dp))
-                                .clickable { onSearchCategory(tag, lbl) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) { Text(chipText, color = Color(0xFFA7F3D0), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
-                    }
-                }
-
-                if (searchText.isBlank() && searchResults.isEmpty() && recentSearches.isNotEmpty()) {
-                    Text("Tìm gần đây:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    LazyColumn(modifier = Modifier.heightIn(max = 150.dp)) {
-                        items(recentSearches) { place ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onSelectDestination(place)
-                                        showSearchSheet = false
-                                    }
-                                    .padding(vertical = 7.dp, horizontal = 6.dp)
-                            ) {
-                                Text("🕒 ${place.name}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                if (place.subtitle.isNotBlank()) Text(place.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
-                            }
-                            HorizontalDivider(color = Color(0xFF1E293B))
-                        }
-                    }
-                }
-
-                if (isSearching && searchResults.isEmpty()) {
-                    Text("⏳ Đang tìm kiếm địa điểm toàn quốc...", color = Color(0xFF93C5FD), fontSize = 12.sp)
-                } else if (searchText.trim().length >= 2 && !isSearching && searchResults.isEmpty()) {
-                    Text("Không tìm thấy địa điểm khớp. Hãy thử tên tỉnh/thành hoặc bấm gợi ý phía trên.", color = Color(0xFFFBBF24), fontSize = 12.sp)
-                }
-
-                if (searchResults.isNotEmpty()) {
-                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
-                        items(searchResults) { place ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onSelectDestination(place)
-                                        showSearchSheet = false
-                                    }
-                                    .padding(vertical = 8.dp, horizontal = 6.dp)
-                            ) {
-                                Text("📍 ${place.name}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                if (place.subtitle.isNotBlank()) Text(place.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
-                            }
-                            HorizontalDivider(color = Color(0xFF1E293B))
-                        }
-                    }
                 }
             }
         }

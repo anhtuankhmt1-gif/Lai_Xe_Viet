@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Vietnam S-curve mainland -->
+    <path
+        android:fillColor="#10B981"
+        android:strokeColor="#FBBF24"
+        android:strokeWidth="1.8"
+        android:pathData="M42,20 C48,18 55,21 56,26 C57,30 52,33 51,37 C50,42 57,46 61,51 C65,56 66,64 62,71 C58,77 50,82 45,87 C41,85 40,81 43,77 C47,72 55,67 56,60 C57,54 50,49 45,44 C40,39 38,33 41,28 C37,26 37,22 42,20 Z" />
+    <!-- Hoang Sa Archipelago -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M73,46 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M78,48 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0 M75,51 m-1.5,0 a1.5,1.5 0 1,0 3.0,0 a1.5,1.5 0 1,0 -3.0,0" />
+    <!-- Truong Sa Archipelago -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M74,69 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M79,72 m-1.7,0 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0 M73,75 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0 M78,77 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+    <!-- Car body on the S-route -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#0F172A"
+        android:strokeWidth="1.5"
+        android:pathData="M28,60 L32,51 C33,49 35,48 37,48 L51,48 C53,48 55,49 56,51 L60,60 C62,61 63,63 63,65 L63,70 C63,71.5 61.5,73 60,73 L58,73 L58,76 C58,77 57,78 55.5,78 C54,78 53,77 53,76 L53,73 L35,73 L35,76 C35,77 34,78 32.5,78 C31,78 30,77 30,76 L30,73 L28,73 C26.5,73 25,71.5 25,70 L25,65 C25,63 26,61 28,60 Z" />
+    <!-- Windshield -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M34,51 L54,51 L57,59 L31,59 Z" />
+    <!-- Headlights -->
+    <path
+        android:fillColor="#FACC15"
+        android:pathData="M29,65 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M59,65 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0" />
+</vector>

@@ -95,7 +95,24 @@ object RoutingClient {
         SearchPlace("TP. Hải Phòng", 20.8449, 106.6881, "Hải Phòng"),
         SearchPlace("Vịnh Hạ Long", 20.9599, 107.0425, "Quảng Ninh"),
         SearchPlace("Sa Pa", 22.3364, 103.8438, "Lào Cai"),
-        SearchPlace("TP. Buôn Ma Thuột", 12.6667, 108.0500, "Đắk Lắk")
+        SearchPlace("TP. Buôn Ma Thuột", 12.6667, 108.0500, "Đắk Lắk"),
+        SearchPlace("Quần đảo Hoàng Sa", 16.5333, 111.6167, "Huyện Hoàng Sa, TP. Đà Nẵng"),
+        SearchPlace("Quần đảo Trường Sa", 8.6442, 111.9197, "Huyện Trường Sa, Khánh Hòa"),
+        SearchPlace("TP. Hạ Long", 20.9599, 107.0425, "Quảng Ninh"),
+        SearchPlace("TP. Ninh Bình", 20.2506, 105.9745, "Ninh Bình"),
+        SearchPlace("TP. Thanh Hóa", 19.8067, 105.7852, "Thanh Hóa"),
+        SearchPlace("TP. Đồng Hới", 17.4689, 106.6223, "Quảng Bình"),
+        SearchPlace("TP. Pleiku", 13.9833, 108.0000, "Gia Lai"),
+        SearchPlace("TP. Mỹ Tho", 10.3600, 106.3600, "Tiền Giang"),
+        SearchPlace("TP. Rạch Giá", 10.0125, 105.0809, "Kiên Giang"),
+        SearchPlace("TP. Cà Mau", 9.1769, 105.1524, "Cà Mau"),
+        SearchPlace("TP. Thủ Dầu Một", 10.9804, 106.6519, "Bình Dương"),
+        SearchPlace("TP. Tây Ninh", 11.3100, 106.0983, "Tây Ninh"),
+        SearchPlace("TP. Thái Nguyên", 21.5672, 105.8252, "Thái Nguyên"),
+        SearchPlace("TP. Lào Cai", 22.4856, 103.9707, "Lào Cai"),
+        SearchPlace("TP. Điện Biên Phủ", 21.3860, 103.0230, "Điện Biên"),
+        SearchPlace("TP. Hà Giang", 22.8233, 104.9836, "Hà Giang"),
+        SearchPlace("TP. Lạng Sơn", 21.8537, 106.7615, "Lạng Sơn")
     )
 
     private fun stripAccents(input: String): String {
@@ -184,12 +201,12 @@ object RoutingClient {
             val photonJob = async {
                 val list = mutableListOf<SearchPlace>()
                 runCatching {
-                    val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&limit=8")
+                    val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&bbox=102.14,8.18,114.50,23.39&limit=12")
                     val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (Android)")
-                        connectTimeout = 4500
-                        readTimeout = 4500
+                        connectTimeout = 7500
+                        readTimeout = 7500
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
@@ -219,13 +236,13 @@ object RoutingClient {
                 val list = mutableListOf<SearchPlace>()
                 runCatching {
                     val nomUrl = URL(
-                        "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=6&q=$encoded"
+                        "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&addressdetails=1&dedupe=1&limit=15&q=$encoded"
                     )
                     val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (contact@laixeviet.vn)")
-                        connectTimeout = 4500
-                        readTimeout = 4500
+                        connectTimeout = 7500
+                        readTimeout = 7500
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val arr = JSONArray(body)
