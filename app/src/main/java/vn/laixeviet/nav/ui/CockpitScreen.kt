@@ -48,16 +48,17 @@ fun CockpitOverlay(
     activeRoute: NavRoute?,
     alerts: List<ConeAlert>,
     isHudMode: Boolean,
-    isSimulating: Boolean,
+    isNavigating: Boolean,
+    isRerouting: Boolean,
     isConvoyEnabled: Boolean,
     showEvStations: Boolean,
     showTrafficLayer: Boolean,
-    isLaneDrifting: Boolean,
+    isOffRoute: Boolean,
     searchResults: List<SearchPlace>,
     isSearching: Boolean,
     onSearchQuery: (String) -> Unit,
     onSelectDestination: (SearchPlace) -> Unit,
-    onToggleSimulation: () -> Unit,
+    onToggleNavigation: () -> Unit,
     onToggleHud: () -> Unit,
     onToggleConvoy: () -> Unit,
     onToggleEv: () -> Unit,
@@ -65,7 +66,7 @@ fun CockpitOverlay(
     onRecenterGps: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isOver = speedKmh >= speedLimitKmh + 3
+    val isOver = speedKmh > speedLimitKmh
     var showSearchSheet by remember { mutableStateOf(false) }
     var showLayersMenu by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
@@ -85,8 +86,8 @@ fun CockpitOverlay(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text("CHẾ ĐỘ KÍNH LÁI HUD (CHẠM ĐỂ THOÁT)", color = Color(0xFF64748B), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                if (isLaneDrifting) {
-                    Text("⚠️ CẢNH BÁO LỆCH LÀN / LỆCH TUYẾN", color = Color(0xFFEF4444), fontSize = 18.sp, fontWeight = FontWeight.Black)
+                if (isOffRoute) {
+                    Text("🔄 ĐANG TÍNH LẠI ĐƯỜNG ĐI", color = Color(0xFFEF4444), fontSize = 18.sp, fontWeight = FontWeight.Black)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -131,12 +132,10 @@ fun CockpitOverlay(
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // TOP: Turn-by-turn Banner + Speed & Limit cleanly stacked (zero overlap!)
         Column(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Turn-by-turn banner
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -167,7 +166,6 @@ fun CockpitOverlay(
                 }
             }
 
-            // Speedometer + Speed Limit + Safety Score row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -210,7 +208,6 @@ fun CockpitOverlay(
                 }
             }
 
-            // Automatic alerts (Speeding, Lane/Route Drift, Forward Cone Camera)
             if (isOver) {
                 Box(
                     modifier = Modifier
@@ -227,7 +224,7 @@ fun CockpitOverlay(
                 }
             }
 
-            if (isLaneDrifting) {
+            if (isOffRoute || isRerouting) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -235,7 +232,7 @@ fun CockpitOverlay(
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        "⚠️ CẢNH BÁO LỆCH LÀN / LỆCH TUYẾN ĐƯỜNG",
+                        if (isRerouting) "🔄 Đi sai đường — Đang tính toán lại lộ trình..." else "⚠️ Đang đi lệch tuyến đường dẫn",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
@@ -257,7 +254,6 @@ fun CockpitOverlay(
             }
         }
 
-        // RIGHT FLOATING QUICK CONTROLS: Recenter GPS, HUD, Layers
         Column(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -285,7 +281,6 @@ fun CockpitOverlay(
             }
         }
 
-        // BOTTOM NAVIGATION TRIP BAR
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -301,7 +296,7 @@ fun CockpitOverlay(
                 val kmText = if (activeRoute != null) {
                     val km = activeRoute.totalDistanceMeters / 1000.0
                     val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
-                    String.format("%.1f km · %d phút", km, mins)
+                    String.format("%.1f km · %d phút (GPS thực)", km, mins)
                 } else {
                     "Chạm 'Tìm đường' để dẫn đường"
                 }
@@ -310,17 +305,16 @@ fun CockpitOverlay(
             }
             Spacer(Modifier.width(8.dp))
             Button(
-                onClick = onToggleSimulation,
+                onClick = onToggleNavigation,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isSimulating) Color(0xFFDC2626) else Color(0xFF2563EB)
+                    containerColor = if (isNavigating) Color(0xFFDC2626) else Color(0xFF2563EB)
                 ),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Text(if (isSimulating) "Dừng" else "Dẫn đường", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (isNavigating) "Dừng" else "Bắt đầu", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        // DESTINATION SEARCH MODAL
         if (showSearchSheet) {
             Column(
                 modifier = Modifier

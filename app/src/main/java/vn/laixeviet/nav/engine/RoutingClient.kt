@@ -25,9 +25,12 @@ data class RouteStep(
 
 data class NavRoute(
     val destinationName: String,
+    val destLat: Double,
+    val destLon: Double,
     val totalDistanceMeters: Int,
     val totalDurationSec: Int,
     val coordinates: List<Pair<Double, Double>>, // (lat, lon)
+    val segmentSpeedsKmh: List<Double>,
     val steps: List<RouteStep>
 )
 
@@ -36,7 +39,7 @@ object RoutingClient {
         if (query.isBlank()) return@withContext emptyList()
         runCatching {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            val url = URL("https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=5&q=$encoded")
+            val url = URL("https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=6&q=$encoded")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "LaiXeVietNav/1.0")
@@ -65,7 +68,7 @@ object RoutingClient {
     ): NavRoute? = withContext(Dispatchers.IO) {
         runCatching {
             val url = URL(
-                "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true"
+                "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed"
             )
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -81,13 +84,22 @@ object RoutingClient {
             val coordsArr = route0.getJSONObject("geometry").getJSONArray("coordinates")
             val coords = List(coordsArr.length()) { i ->
                 val pt = coordsArr.getJSONArray(i)
-                pt.getDouble(1) to pt.getDouble(0) // (lat, lon)
+                pt.getDouble(1) to pt.getDouble(0)
             }
 
+            val speedsList = mutableListOf<Double>()
             val stepsList = mutableListOf<RouteStep>()
             val legs = route0.optJSONArray("legs")
             if (legs != null && legs.length() > 0) {
-                val stepsArr = legs.getJSONObject(0).optJSONArray("steps")
+                val leg0 = legs.getJSONObject(0)
+                val ann = leg0.optJSONObject("annotation")
+                val speedArr = ann?.optJSONArray("speed")
+                if (speedArr != null) {
+                    for (i in 0 until speedArr.length()) {
+                        speedsList.add(speedArr.optDouble(i, 13.8) * 3.6)
+                    }
+                }
+                val stepsArr = leg0.optJSONArray("steps")
                 if (stepsArr != null) {
                     for (i in 0 until stepsArr.length()) {
                         val st = stepsArr.getJSONObject(i)
@@ -96,10 +108,9 @@ object RoutingClient {
                         val type = man.optString("type", "continue")
                         val mod = man.optString("modifier", "")
                         val road = st.optString("name", "").ifBlank { "Đường phía trước" }
-                        val viText = translateManeuver(type, mod, road)
                         stepsList.add(
                             RouteStep(
-                                instruction = viText,
+                                instruction = translateManeuver(type, mod, road),
                                 roadName = road,
                                 distanceMeters = st.optDouble("distance", 0.0).roundToInt(),
                                 lat = loc.getDouble(1),
@@ -112,12 +123,57 @@ object RoutingClient {
 
             NavRoute(
                 destinationName = destName,
+                destLat = toLat,
+                destLon = toLon,
                 totalDistanceMeters = route0.optDouble("distance", 0.0).roundToInt(),
                 totalDurationSec = route0.optDouble("duration", 0.0).roundToInt(),
                 coordinates = coords,
+                segmentSpeedsKmh = speedsList,
                 steps = stepsList
             )
         }.getOrNull()
+    }
+
+    suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {
+        runCatching {
+            val query = "[out:json][timeout:10];(node[\"highway\"=\"speed_camera\"](around:15000,$lat,$lon);node[\"highway\"=\"traffic_signals\"](around:8000,$lat,$lon);node[\"railway\"=\"level_crossing\"](around:12000,$lat,$lon););out body 40;"
+            val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.0")
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext emptyList()
+            val list = mutableListOf<SafetyPoint>()
+            for (i in 0 until elements.length()) {
+                val el = elements.getJSONObject(i)
+                val elLat = el.optDouble("lat", Double.NaN)
+                val elLon = el.optDouble("lon", Double.NaN)
+                if (elLat.isNaN() || elLon.isNaN()) continue
+                val tags = el.optJSONObject("tags")
+                val hw = tags?.optString("highway", "") ?: ""
+                val rw = tags?.optString("railway", "") ?: ""
+                val maxSpd = tags?.optString("maxspeed", "")?.filter { it.isDigit() }?.toIntOrNull() ?: 50
+                val title = when {
+                    hw == "speed_camera" -> "📷 Camera phạt nguội ($maxSpd km/h)"
+                    rw == "level_crossing" -> "🚆 Giao cắt đường sắt"
+                    else -> "🚦 Đèn tín hiệu giao thông"
+                }
+                list.add(
+                    SafetyPoint(
+                        id = "osm_${el.optLong("id")}",
+                        title = title,
+                        lat = elLat,
+                        lon = elLon,
+                        bearingDeg = 0.0,
+                        speedLimitKmh = maxSpd
+                    )
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
     }
 
     private fun translateManeuver(type: String, modifier: String, road: String): String {
@@ -155,13 +211,32 @@ object RoutingClient {
         return 2 * r * atan2(sqrt(a), sqrt(1 - a))
     }
 
-    fun minDistanceToRouteMeters(lat: Double, lon: Double, routeCoords: List<Pair<Double, Double>>): Double {
+    fun minDistanceToRouteSegmentsMeters(lat: Double, lon: Double, routeCoords: List<Pair<Double, Double>>): Double {
         if (routeCoords.isEmpty()) return 0.0
+        if (routeCoords.size == 1) return haversineMeters(lat, lon, routeCoords[0].first, routeCoords[0].second)
         var minD = Double.MAX_VALUE
-        for ((rlat, rlon) in routeCoords) {
-            val d = haversineMeters(lat, lon, rlat, rlon)
+        for (i in 0 until routeCoords.lastIndex) {
+            val (aLat, aLon) = routeCoords[i]
+            val (bLat, bLon) = routeCoords[i + 1]
+            val d = pointToSegmentMeters(lat, lon, aLat, aLon, bLat, bLon)
             if (d < minD) minD = d
         }
         return minD
+    }
+
+    private fun pointToSegmentMeters(pLat: Double, pLon: Double, aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
+        val cosLat = cos(Math.toRadians(pLat))
+        val ax = (aLon - pLon) * 111320.0 * cosLat
+        val ay = (aLat - pLat) * 110540.0
+        val bx = (bLon - pLon) * 111320.0 * cosLat
+        val by = (bLat - pLat) * 110540.0
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-6) return hypot(ax, ay)
+        val t = (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0)
+        val projX = ax + t * dx
+        val projY = ay + t * dy
+        return hypot(projX, projY)
     }
 }
