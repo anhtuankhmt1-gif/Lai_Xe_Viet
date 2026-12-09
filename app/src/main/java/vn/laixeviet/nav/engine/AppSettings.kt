@@ -1,0 +1,40 @@
+package vn.laixeviet.nav.engine
+
+enum class RerouteSensitivity(val label: String, val thresholdMeters: Double) {
+    LOW("Thấp", 60.0),
+    MEDIUM("Trung bình", 35.0),
+    HIGH("Cao", 20.0)
+}
+
+enum class RouteLineColorMode(val label: String, val hexColor: String) {
+    AUTO("Tự động", "#06B6D4"),
+    BLUE("Xanh dương", "#1D4ED8")
+}
+
+data class AppSettings(
+    // Cài đặt cảnh báo
+    val dingOnAlert: Boolean = true,
+    val showCameraLayer: Boolean = true,
+    val speedWarningMargin: Int = 0,
+    // Cài đặt dẫn đường
+    val turnAnnounceMeters: Int = 50,
+    val rerouteSensitivity: RerouteSensitivity = RerouteSensitivity.MEDIUM,
+    val focusNavigationMode: Boolean = false,
+    val routeLineColorMode: RouteLineColorMode = RouteLineColorMode.AUTO,
+    val showTrafficLayer: Boolean = true,
+    val showTollAlerts: Boolean = true,
+    val showRestStops: Boolean = true,
+    val avoidTolls: Boolean = false,
+    val avoidMotorways: Boolean = false,
+    // AI & GPS (Cài đặt khác)
+    val aiGpsLatencyReduction: Boolean = true,
+    val aiGpsDenoise: Boolean = true,
+    val gpsSpeedOffsetKmh: Int = 0,
+    val saveTripHistory: Boolean = true,
+    val showFloatingAiBubble: Boolean = true,
+    // Android Auto & Lớp phụ
+    val allowAndroidAuto: Boolean = true,
+    val alertSideRight: Boolean = false,
+    val showEvStations: Boolean = true,
+    val isConvoyEnabled: Boolean = false
+)

@@ -23,9 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import vn.laixeviet.nav.engine.ConeAlert
-import vn.laixeviet.nav.engine.NavRoute
-import vn.laixeviet.nav.engine.SearchPlace
+import vn.laixeviet.nav.engine.*
 
 data class ConvoyMember(
     val id: String,
@@ -49,17 +47,33 @@ enum class VoiceProfile(val label: String, val pitch: Float, val rate: Float) {
     NHANH_GON("Nhanh gọn", 1.05f, 1.18f)
 }
 
+enum class AudioMode(val label: String) {
+    ALL("🔊 Đầy đủ"),
+    ALERTS_ONLY("🔔 Chỉ cảnh báo"),
+    MUTE("🔇 Tắt tiếng")
+}
+
+private enum class SettingsTab(val label: String) {
+    ALERTS("Cảnh báo"),
+    NAV("Dẫn đường"),
+    AI_GPS("AI & GPS"),
+    AUTO_OTHER("Auto & Khác")
+}
+
 @Composable
 fun CockpitOverlay(
     speedKmh: Int,
     speedLimitKmh: Int,
-    speedWarningMargin: Int,
+    safeDistanceMeters: Int,
     turnText: String,
     nextStepDistText: String,
     routes: List<NavRoute>,
     selectedRouteIndex: Int,
     cameraAlerts: List<ConeAlert>,
+    nearestToll: Pair<TollBooth, Int>?,
     pinnedLocation: Pair<Double, Double>?,
+    aiReplyBanner: String?,
+    settings: AppSettings,
     isHudMode: Boolean,
     isNavigating: Boolean,
     isSimulating: Boolean,
@@ -67,12 +81,8 @@ fun CockpitOverlay(
     isFollowGps: Boolean,
     isRerouting: Boolean,
     isOffRoute: Boolean,
-    isVoiceEnabled: Boolean,
+    audioMode: AudioMode,
     voiceProfile: VoiceProfile,
-    isConvoyEnabled: Boolean,
-    showEvStations: Boolean,
-    showTrafficLayer: Boolean,
-    showCameraLayer: Boolean,
     searchResults: List<SearchPlace>,
     isSearching: Boolean,
     onSearchQuery: (String) -> Unit,
@@ -82,26 +92,28 @@ fun CockpitOverlay(
     onClearPin: () -> Unit,
     onStartNavigationMode: () -> Unit,
     onStopNavigationMode: () -> Unit,
+    onStartVoiceCommand: () -> Unit,
+    onSubmitAiCommand: (String) -> Unit,
+    onDismissAiBanner: () -> Unit,
     onToggleSimulating: () -> Unit,
     onChangeSimSpeed: (Int) -> Unit,
     onToggleHud: () -> Unit,
     onToggleFollowGps: () -> Unit,
-    onToggleVoice: () -> Unit,
+    onCycleAudioMode: () -> Unit,
     onSelectVoiceProfile: (VoiceProfile) -> Unit,
     onTestVoice: () -> Unit,
-    onToggleTraffic: () -> Unit,
-    onToggleCameras: () -> Unit,
-    onToggleEv: () -> Unit,
-    onToggleConvoy: () -> Unit,
-    onChangeSpeedMargin: (Int) -> Unit,
+    onUpdateSettings: (AppSettings) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeRoute = routes.getOrNull(selectedRouteIndex)
-    val isOver = speedKmh > speedLimitKmh + speedWarningMargin
+    val isOver = speedKmh > speedLimitKmh + settings.speedWarningMargin
     var showSearchSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var activeSettingsTab by remember { mutableStateOf(SettingsTab.ALERTS) }
     var showRouteDetailsSheet by remember { mutableStateOf(false) }
+    var showAiSheet by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
+    var aiInputText by remember { mutableStateOf("") }
 
     LaunchedEffect(searchText, showSearchSheet) {
         if (showSearchSheet && searchText.trim().length >= 2) {
@@ -139,7 +151,7 @@ fun CockpitOverlay(
                             fontSize = 72.sp,
                             fontWeight = FontWeight.Black
                         )
-                        Text("KM/H", color = Color(0xFF94A3B8), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("KM/H · Cự ly ≥ ${safeDistanceMeters}m", color = Color(0xFF94A3B8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(
                         modifier = Modifier
@@ -188,18 +200,28 @@ fun CockpitOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFF047857), RoundedCornerShape(10.dp))
-                        .clickable { showSearchSheet = true }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text("🔍 Tìm đường", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .background(Color(0xFF1D4ED8), RoundedCornerShape(10.dp))
+                            .clickable { onStartVoiceCommand() }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text("🎙️", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .background(Color(0xFF047857), RoundedCornerShape(10.dp))
+                            .clickable { showSearchSheet = true }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text("🔍 Tìm", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
-            // Speedometer & Speed Limit (No Safety Score!)
+            // Speedometer + Speed Limit + Safe Following Distance
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -228,22 +250,42 @@ fun CockpitOverlay(
                     ) {
                         Text("$speedLimitKmh", color = Color.Black, fontSize = 18.sp, fontWeight = FontWeight.Black)
                     }
+                    Column(
+                        modifier = Modifier
+                            .background(Color(0xE60F172A), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("≥ ${safeDistanceMeters}m", color = Color(0xFF38BDF8), fontSize = 14.sp, fontWeight = FontWeight.Black)
+                        Text("Cự ly", color = Color(0xFF94A3B8), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
 
-                // Quick Voice/Mode badge
                 Box(
                     modifier = Modifier
                         .background(Color(0xE60F172A), RoundedCornerShape(12.dp))
-                        .border(1.dp, if (isVoiceEnabled) Color(0xFF38BDF8) else Color(0xFF475569), RoundedCornerShape(12.dp))
-                        .clickable { onToggleVoice() }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .border(1.dp, if (audioMode != AudioMode.MUTE) Color(0xFF38BDF8) else Color(0xFF475569), RoundedCornerShape(12.dp))
+                        .clickable { onCycleAudioMode() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
-                    Text(
-                        if (isVoiceEnabled) "🔊 ${voiceProfile.label}" else "🔇 Tắt tiếng",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(audioMode.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!aiReplyBanner.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xF21E1B4B), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF818CF8), RoundedCornerShape(12.dp))
+                        .clickable { onDismissAiBanner() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🤖 $aiReplyBanner", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("✕", color = Color(0xFFA5B4FC), fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
                 }
             }
 
@@ -279,7 +321,6 @@ fun CockpitOverlay(
                 }
             }
 
-            // Chỉ hiển thị thông báo các loại CAMERA
             cameraAlerts.forEach { alert ->
                 Row(
                     modifier = Modifier
@@ -297,6 +338,25 @@ fun CockpitOverlay(
                     )
                 }
             }
+
+            if (settings.showTollAlerts && nearestToll != null) {
+                val (toll, dist) = nearestToll
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xEE1E40AF), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("🚧 ${toll.name} (${toll.feeVnd})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        if (dist >= 1000) String.format("%.1f km", dist / 1000.0) else "$dist m",
+                        color = Color(0xFF93C5FD),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
         }
 
         // RIGHT FLOATING CONTROLS
@@ -304,6 +364,9 @@ fun CockpitOverlay(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (settings.showFloatingAiBubble) {
+                SmallFloatingButton("🤖", Color(0xFF4F46E5)) { showAiSheet = true }
+            }
             SmallFloatingButton("📍", if (isFollowGps) Color(0xFF2563EB) else Color(0xE60F172A)) { onToggleFollowGps() }
             SmallFloatingButton("HUD", Color(0xE60F172A)) { onToggleHud() }
             SmallFloatingButton("⚙️", Color(0xE60F172A)) { showSettingsSheet = true }
@@ -339,6 +402,7 @@ fun CockpitOverlay(
                                 showSearchSheet = false
                                 showRouteDetailsSheet = false
                                 showSettingsSheet = false
+                                showAiSheet = false
                                 onRouteToPin()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
@@ -380,7 +444,7 @@ fun CockpitOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    val destTitle = activeRoute?.destinationName ?: "Chạm giữ bản đồ để ghim vị trí"
+                    val destTitle = activeRoute?.destinationName ?: "Chạm 🎙️ để nói điểm đến hoặc ghim"
                     val kmText = if (activeRoute != null) {
                         val km = activeRoute.totalDistanceMeters / 1000.0
                         val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
@@ -388,7 +452,7 @@ fun CockpitOverlay(
                         val altTag = if (routes.size > 1) " · ${routes.size} tuyến" else ""
                         String.format("%.1f km · %d phút (%s%s)", km, mins, statusTag, altTag)
                     } else {
-                        "Hoặc chạm 'Tìm đường' để tìm toàn quốc"
+                        "Ví dụ: \"Tìm đường đi Nha Trang\""
                     }
                     Text(destTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(kmText, color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -402,6 +466,7 @@ fun CockpitOverlay(
                             showSearchSheet = false
                             showRouteDetailsSheet = false
                             showSettingsSheet = false
+                            showAiSheet = false
                             onStartNavigationMode()
                         }
                     },
@@ -411,6 +476,97 @@ fun CockpitOverlay(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(if (isNavigating) "Dừng" else "Dẫn đường", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // AI ASSISTANT MODAL
+        if (showAiSheet) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.Center)
+                    .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
+                    .border(1.dp, Color(0xFF818CF8), RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🤖 Trợ lý AI Lái Xe Việt", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Đóng",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 13.sp,
+                        modifier = Modifier.clickable { showAiSheet = false }.padding(4.dp)
+                    )
+                }
+                Button(
+                    onClick = {
+                        showAiSheet = false
+                        onStartVoiceCommand()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5))
+                ) {
+                    Text("🎙️ Nói lệnh tìm đường hoặc hỏi AI", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = aiInputText,
+                        onValueChange = { aiInputText = it },
+                        placeholder = { Text("Hoặc nhập lệnh: Tìm đường đi Đà Lạt...", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFF818CF8),
+                            unfocusedBorderColor = Color(0xFF475569)
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            if (aiInputText.isNotBlank()) {
+                                onSubmitAiCommand(aiInputText)
+                                aiInputText = ""
+                                showAiSheet = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                    ) { Text("Gửi", color = Color.White, fontSize = 12.sp) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "Tìm đường đi Nha Trang",
+                        "Phía trước có camera không?",
+                        "Giới hạn tốc độ hiện tại?",
+                        "Trạm thu phí phía trước?",
+                        "Tránh trạm thu phí"
+                    ).forEach { prompt ->
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF1E1B4B), RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0xFF4F46E5), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onSubmitAiCommand(prompt)
+                                    showAiSheet = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(prompt, color = Color(0xFFC7D2FE), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
@@ -497,7 +653,7 @@ fun CockpitOverlay(
             }
         }
 
-        // NATIONWIDE SEARCH MODAL WITH SUGGESTIONS
+        // NATIONWIDE SEARCH MODAL
         if (showSearchSheet) {
             Column(
                 modifier = Modifier
@@ -518,13 +674,13 @@ fun CockpitOverlay(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedTextField(
                         value = searchText,
                         onValueChange = { searchText = it },
-                        placeholder = { Text("Nhập địa danh, đường, tỉnh trên toàn quốc...", fontSize = 13.sp) },
+                        placeholder = { Text("Nhập địa danh, đường, tỉnh...", fontSize = 13.sp) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -535,12 +691,20 @@ fun CockpitOverlay(
                         )
                     )
                     Button(
+                        onClick = {
+                            showSearchSheet = false
+                            onStartVoiceCommand()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) { Text("🎙️", color = Color.White, fontSize = 14.sp) }
+                    Button(
                         onClick = { onSearchQuery(searchText) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     ) { Text(if (isSearching) "..." else "Tìm", color = Color.White, fontSize = 12.sp) }
                 }
 
-                // Nationwide scrollable suggestions
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -589,15 +753,15 @@ fun CockpitOverlay(
             }
         }
 
-        // SETTINGS MODAL
+        // VIETMAP LIVE-INSPIRED TABBED SETTINGS MODAL
         if (showSettingsSheet) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 560.dp)
                     .align(Alignment.Center)
                     .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
                     .border(1.dp, Color(0xFF334155), RoundedCornerShape(20.dp))
-                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -615,60 +779,180 @@ fun CockpitOverlay(
                         modifier = Modifier.clickable { showSettingsSheet = false }.padding(4.dp)
                     )
                 }
-                HorizontalDivider(color = Color(0xFF1E293B))
-                SettingsSwitchRow("🚗 Giả lập di chuyển (Kiểm tra tính năng)", isSimulating, onToggleSimulating)
-                SettingsSwitchRow("🔊 Giọng nói cảnh báo tiếng Việt", isVoiceEnabled, onToggleVoice)
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Chọn giọng đọc:", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                        Text(
-                            "▶ Nghe thử",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { onTestVoice() }.padding(4.dp)
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SettingsTab.entries.forEach { tab ->
+                        Box(
+                            modifier = Modifier
+                                .background(if (activeSettingsTab == tab) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                                .clickable { activeSettingsTab = tab }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(tab.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        VoiceProfile.entries.forEach { vp ->
-                            Box(
-                                modifier = Modifier
-                                    .background(if (voiceProfile == vp) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
-                                    .clickable { onSelectVoiceProfile(vp) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                }
+                HorizontalDivider(color = Color(0xFF1E293B))
+
+                Column(
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    when (activeSettingsTab) {
+                        SettingsTab.ALERTS -> {
+                            SettingsSwitchRow("🔔 Âm ding khi đến camera", settings.dingOnAlert) {
+                                onUpdateSettings(settings.copy(dingOnAlert = !settings.dingOnAlert))
+                            }
+                            SettingsSwitchRow("📷 Chỉ hiển thị & báo Camera toàn quốc", settings.showCameraLayer) {
+                                onUpdateSettings(settings.copy(showCameraLayer = !settings.showCameraLayer))
+                            }
+                            SettingsSwitchRow("🚧 Thông báo trạm thu phí & giá vé", settings.showTollAlerts) {
+                                onUpdateSettings(settings.copy(showTollAlerts = !settings.showTollAlerts))
+                            }
+                            OptionChipRow(
+                                title = "Ngưỡng báo quá tốc độ:",
+                                options = listOf(0 to "+0", 3 to "+3", 5 to "+5"),
+                                selected = settings.speedWarningMargin
+                            ) { onUpdateSettings(settings.copy(speedWarningMargin = it)) }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(vp.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Giọng đọc trợ lý:", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                                Text("▶ Nghe thử", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { onTestVoice() }.padding(4.dp))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                VoiceProfile.entries.forEach { vp ->
+                                    Box(
+                                        modifier = Modifier
+                                            .background(if (voiceProfile == vp) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                                            .clickable { onSelectVoiceProfile(vp) }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) { Text(vp.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                                }
+                            }
+                        }
+
+                        SettingsTab.NAV -> {
+                            OptionChipRow(
+                                title = "Đọc ngã rẽ tiếp theo:",
+                                options = listOf(20 to "20m", 50 to "50m"),
+                                selected = settings.turnAnnounceMeters
+                            ) { onUpdateSettings(settings.copy(turnAnnounceMeters = it)) }
+
+                            OptionChipRow(
+                                title = "Độ nhạy tính lại tuyến:",
+                                options = RerouteSensitivity.entries.map { it to it.label },
+                                selected = settings.rerouteSensitivity
+                            ) { onUpdateSettings(settings.copy(rerouteSensitivity = it)) }
+
+                            OptionChipRow(
+                                title = "Màu đường dẫn đường:",
+                                options = RouteLineColorMode.entries.map { it to it.label },
+                                selected = settings.routeLineColorMode
+                            ) { onUpdateSettings(settings.copy(routeLineColorMode = it)) }
+
+                            SettingsSwitchRow("🎯 Chế độ tập trung dẫn đường", settings.focusNavigationMode) {
+                                onUpdateSettings(settings.copy(focusNavigationMode = !settings.focusNavigationMode))
+                            }
+                            SettingsSwitchRow("🛣️ Tránh trạm thu phí (BOT)", settings.avoidTolls) {
+                                onUpdateSettings(settings.copy(avoidTolls = !settings.avoidTolls))
+                            }
+                            SettingsSwitchRow("🚫 Tránh đường cao tốc", settings.avoidMotorways) {
+                                onUpdateSettings(settings.copy(avoidMotorways = !settings.avoidMotorways))
+                            }
+                            SettingsSwitchRow("🚦 Lớp bản đồ giao thông 3 màu", settings.showTrafficLayer) {
+                                onUpdateSettings(settings.copy(showTrafficLayer = !settings.showTrafficLayer))
+                            }
+                        }
+
+                        SettingsTab.AI_GPS -> {
+                            SettingsSwitchRow("🛰️ Giảm độ trễ GPS bằng AI", settings.aiGpsLatencyReduction) {
+                                onUpdateSettings(settings.copy(aiGpsLatencyReduction = !settings.aiGpsLatencyReduction))
+                            }
+                            SettingsSwitchRow("🧠 Khử nhiễu GPS bằng AI (Kalman)", settings.aiGpsDenoise) {
+                                onUpdateSettings(settings.copy(aiGpsDenoise = !settings.aiGpsDenoise))
+                            }
+                            Column {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Hiệu chỉnh tốc độ GPS:", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                                    Text("+${settings.gpsSpeedOffsetKmh} km/h", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Slider(
+                                    value = settings.gpsSpeedOffsetKmh.toFloat(),
+                                    onValueChange = { onUpdateSettings(settings.copy(gpsSpeedOffsetKmh = it.toInt())) },
+                                    valueRange = 0f..10f,
+                                    steps = 9,
+                                    colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFF38BDF8))
+                                )
+                            }
+                            SettingsSwitchRow("🤖 Hiển thị bong bóng AI nổi", settings.showFloatingAiBubble) {
+                                onUpdateSettings(settings.copy(showFloatingAiBubble = !settings.showFloatingAiBubble))
+                            }
+                            SettingsSwitchRow("🚗 Giả lập di chuyển (Kiểm tra)", isSimulating, onToggleSimulating)
+                            SettingsSwitchRow("📝 Lưu lịch sử di chuyển", settings.saveTripHistory) {
+                                onUpdateSettings(settings.copy(saveTripHistory = !settings.saveTripHistory))
+                            }
+                        }
+
+                        SettingsTab.AUTO_OTHER -> {
+                            SettingsSwitchRow("🚘 Cho phép kết nối Android Auto", settings.allowAndroidAuto) {
+                                onUpdateSettings(settings.copy(allowAndroidAuto = !settings.allowAndroidAuto))
+                            }
+                            OptionChipRow(
+                                title = "Vị trí cảnh báo Auto:",
+                                options = listOf(false to "Bên trái", true to "Bên phải"),
+                                selected = settings.alertSideRight
+                            ) { onUpdateSettings(settings.copy(alertSideRight = it)) }
+                            SettingsSwitchRow("⚡ Trạm sạc EV & Cây xăng", settings.showEvStations) {
+                                onUpdateSettings(settings.copy(showEvStations = !settings.showEvStations))
+                            }
+                            SettingsSwitchRow("🚙 Chế độ đi theo đoàn", settings.isConvoyEnabled) {
+                                onUpdateSettings(settings.copy(isConvoyEnabled = !settings.isConvoyEnabled))
+                            }
+                            Button(
+                                onClick = { onUpdateSettings(AppSettings()) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
+                            ) {
+                                Text("↺ Đặt lại mặc định", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                SettingsSwitchRow("🚦 Lớp bản đồ giao thông 3 màu", showTrafficLayer, onToggleTraffic)
-                SettingsSwitchRow("📷 Chỉ hiển thị & báo Camera toàn quốc", showCameraLayer, onToggleCameras)
-                SettingsSwitchRow("⚡ Trạm sạc EV & Cây xăng", showEvStations, onToggleEv)
-                SettingsSwitchRow("🚙 Chế độ đi theo đoàn", isConvoyEnabled, onToggleConvoy)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+@Composable
+private fun <T> OptionChipRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, color = Color(0xFFCBD5E1), fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (value, label) ->
+                Box(
+                    modifier = Modifier
+                        .background(if (selected == value) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                        .clickable { onSelect(value) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
-                    Text("Ngưỡng báo quá tốc độ:", color = Color(0xFFCBD5E1), fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0, 3, 5).forEach { m ->
-                            Box(
-                                modifier = Modifier
-                                    .background(if (speedWarningMargin == m) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
-                                    .clickable { onChangeSpeedMargin(m) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) { Text("+$m", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                        }
-                    }
+                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

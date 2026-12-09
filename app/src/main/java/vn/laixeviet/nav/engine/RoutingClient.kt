@@ -38,7 +38,36 @@ data class NavRoute(
     val steps: List<RouteStep>
 )
 
+data class TollBooth(
+    val id: String,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val feeVnd: String
+)
+
 object RoutingClient {
+    /**
+     * Cự ly an toàn tối thiểu theo Thông tư 38/2024/TT-BGTVT:
+     * <= 60 km/h: 35 m | 60-80 km/h: 55 m | 80-100 km/h: 70 m | 100-120 km/h: 100 m
+     */
+    fun safeFollowingDistanceMeters(speedKmh: Int): Int = when {
+        speedKmh <= 60 -> 35
+        speedKmh <= 80 -> 55
+        speedKmh <= 100 -> 70
+        else -> 100
+    }
+
+    val nationwideTolls: List<TollBooth> = listOf(
+        TollBooth("bot_cam_lam", "Trạm thu phí Cao tốc Cam Lâm – Vĩnh Hảo", 11.7910, 109.0590, "~130.000đ"),
+        TollBooth("bot_ca_na", "Trạm thu phí BOT Cà Ná (QL1A)", 11.3450, 108.8940, "~35.000đ"),
+        TollBooth("bot_ninh_loc", "Trạm thu phí BOT Ninh Lộc (Khánh Hòa)", 12.4480, 109.1670, "~35.000đ"),
+        TollBooth("bot_long_phuoc", "Trạm thu phí Cao tốc Long Thành – Dầu Giây", 10.7932, 106.8420, "~98.000đ"),
+        TollBooth("bot_phap_van", "Trạm thu phí Cao tốc Pháp Vân – Cầu Giẽ", 20.8920, 105.8620, "~45.000đ"),
+        TollBooth("bot_hai_van", "Trạm thu phí Hầm Hải Vân", 16.1780, 108.1310, "~110.000đ"),
+        TollBooth("bot_hn_hp", "Trạm thu phí Cao tốc Hà Nội – Hải Phòng", 20.9220, 106.2480, "~210.000đ")
+    )
+
     /**
      * Suy luận tốc độ tối đa theo Thông tư 38/2024/TT-BGTVT (ô tô con <= 28 chỗ, tải <= 3.5 tấn):
      * - Cao tốc: 90 - 120 km/h
@@ -72,12 +101,11 @@ object RoutingClient {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val results = mutableListOf<SearchPlace>()
 
-        // 1. Photon Komoot toàn quốc (hỗ trợ gõ không dấu / gợi ý nhanh)
         runCatching {
             val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&limit=8")
             val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
                 connectTimeout = 5000
                 readTimeout = 5000
             }
@@ -101,14 +129,13 @@ object RoutingClient {
             }
         }
 
-        // 2. Nominatim toàn quốc (đầy đủ 63/34 tỉnh thành & địa chỉ hành chính Việt Nam)
         runCatching {
             val nomUrl = URL(
                 "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=6&q=$encoded"
             )
             val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
                 connectTimeout = 5000
                 readTimeout = 5000
             }
@@ -131,15 +158,22 @@ object RoutingClient {
         fromLon: Double,
         toLat: Double,
         toLon: Double,
-        destName: String
+        destName: String,
+        avoidTolls: Boolean = false,
+        avoidMotorways: Boolean = false
     ): List<NavRoute> = withContext(Dispatchers.IO) {
         runCatching {
+            val excludes = buildList {
+                if (avoidTolls) add("toll")
+                if (avoidMotorways) add("motorway")
+            }
+            val excludeParam = if (excludes.isNotEmpty()) "&exclude=${excludes.joinToString(",")}" else ""
             val url = URL(
-                "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true"
+                "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true$excludeParam"
             )
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
                 connectTimeout = 8000
                 readTimeout = 8000
             }
@@ -225,7 +259,7 @@ object RoutingClient {
             val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.2")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
                 connectTimeout = 8000
                 readTimeout = 8000
             }
