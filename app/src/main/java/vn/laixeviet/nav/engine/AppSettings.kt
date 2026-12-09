@@ -11,7 +11,16 @@ enum class RouteLineColorMode(val label: String, val hexColor: String) {
     BLUE("Xanh dương", "#1D4ED8")
 }
 
+enum class MapStyleMode(val label: String) {
+    LIGHT_3D("3D Sáng"),
+    DARK_NIGHT("Ban đêm"),
+    SATELLITE("Vệ tinh")
+}
+
 data class AppSettings(
+    // Cài đặt bản đồ
+    val mapStyleMode: MapStyleMode = MapStyleMode.LIGHT_3D,
+    val is3dPerspective: Boolean = true,
     // Cài đặt cảnh báo
     val dingOnAlert: Boolean = true,
     val showCameraLayer: Boolean = true,

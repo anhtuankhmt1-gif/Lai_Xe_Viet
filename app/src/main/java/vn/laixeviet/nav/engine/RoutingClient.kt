@@ -1,12 +1,15 @@
 package vn.laixeviet.nav.engine
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.Normalizer
 import kotlin.math.*
 
 data class SearchPlace(
@@ -47,10 +50,6 @@ data class TollBooth(
 )
 
 object RoutingClient {
-    /**
-     * Cự ly an toàn tối thiểu theo Thông tư 38/2024/TT-BGTVT:
-     * <= 60 km/h: 35 m | 60-80 km/h: 55 m | 80-100 km/h: 70 m | 100-120 km/h: 100 m
-     */
     fun safeFollowingDistanceMeters(speedKmh: Int): Int = when {
         speedKmh <= 60 -> 35
         speedKmh <= 80 -> 55
@@ -68,12 +67,45 @@ object RoutingClient {
         TollBooth("bot_hn_hp", "Trạm thu phí Cao tốc Hà Nội – Hải Phòng", 20.9220, 106.2480, "~210.000đ")
     )
 
-    /**
-     * Suy luận tốc độ tối đa theo Thông tư 38/2024/TT-BGTVT (ô tô con <= 28 chỗ, tải <= 3.5 tấn):
-     * - Cao tốc: 90 - 120 km/h
-     * - Ngoài khu đông dân cư: 90 km/h (đường đôi), 80 km/h (đường 2 chiều)
-     * - Trong khu đông dân cư: 60 km/h (đường đôi / đại lộ), 50 km/h (đường 2 chiều)
-     */
+    private val localVietnamCatalog: List<SearchPlace> = listOf(
+        SearchPlace("Phường Bảo An, Khánh Hòa", 11.5964, 108.9736, "Phan Rang – Tháp Chàm, Khánh Hòa"),
+        SearchPlace("Trung tâm Phan Rang – Tháp Chàm", 11.5643, 108.9886, "Khánh Hòa"),
+        SearchPlace("Biển Ninh Chữ", 11.5855, 109.0358, "Khánh Hòa"),
+        SearchPlace("Vịnh Vĩnh Hy", 11.7195, 109.1965, "Khánh Hòa"),
+        SearchPlace("Sân bay Quốc tế Cam Ranh", 11.9982, 109.2194, "Cam Ranh, Khánh Hòa"),
+        SearchPlace("TP. Cam Ranh", 11.9214, 109.1591, "Khánh Hòa"),
+        SearchPlace("TP. Nha Trang", 12.2388, 109.1967, "Khánh Hòa"),
+        SearchPlace("TP. Đà Lạt", 11.9404, 108.4583, "Lâm Đồng"),
+        SearchPlace("TP. Phan Thiết", 10.9289, 108.1021, "Bình Thuận"),
+        SearchPlace("Mũi Né", 10.9333, 108.2833, "Bình Thuận"),
+        SearchPlace("TP. Vũng Tàu", 10.3460, 107.0843, "Bà Rịa – Vũng Tàu"),
+        SearchPlace("TP. Hồ Chí Minh (Quận 1)", 10.7756, 106.7019, "TP.HCM"),
+        SearchPlace("Sân bay Tân Sơn Nhất", 10.8185, 106.6588, "TP.HCM"),
+        SearchPlace("TP. Biên Hòa", 10.9574, 106.8427, "Đồng Nai"),
+        SearchPlace("TP. Cần Thơ", 10.0452, 105.7469, "Miền Tây"),
+        SearchPlace("Đảo Phú Quốc", 10.2899, 103.9840, "Kiên Giang"),
+        SearchPlace("TP. Quy Nhơn", 13.7830, 109.2197, "Bình Định"),
+        SearchPlace("TP. Tuy Hòa", 13.0955, 109.3209, "Phú Yên"),
+        SearchPlace("TP. Đà Nẵng", 16.0544, 108.2022, "Miền Trung"),
+        SearchPlace("Phố cổ Hội An", 15.8801, 108.3380, "Quảng Nam"),
+        SearchPlace("TP. Huế", 16.4637, 107.5909, "Thừa Thiên Huế"),
+        SearchPlace("TP. Vinh", 18.6796, 105.6813, "Nghệ An"),
+        SearchPlace("Thủ đô Hà Nội (Hồ Gươm)", 21.0285, 105.8542, "Hà Nội"),
+        SearchPlace("Sân bay Nội Bài", 21.2187, 105.8042, "Hà Nội"),
+        SearchPlace("TP. Hải Phòng", 20.8449, 106.6881, "Hải Phòng"),
+        SearchPlace("Vịnh Hạ Long", 20.9599, 107.0425, "Quảng Ninh"),
+        SearchPlace("Sa Pa", 22.3364, 103.8438, "Lào Cai"),
+        SearchPlace("TP. Buôn Ma Thuột", 12.6667, 108.0500, "Đắk Lắk")
+    )
+
+    private fun stripAccents(input: String): String {
+        val norm = Normalizer.normalize(input, Normalizer.Form.NFD)
+        return norm.replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
+            .replace('đ', 'd')
+            .replace('Đ', 'D')
+            .lowercase()
+    }
+
     fun inferSpeedLimitKmh(roadName: String, segmentSpeedKmh: Double = 50.0): Int {
         val r = roadName.lowercase()
         return when {
@@ -92,65 +124,131 @@ object RoutingClient {
         }
     }
 
+    suspend fun searchNearbyCategory(
+        amenityTag: String,
+        label: String,
+        lat: Double,
+        lon: Double
+    ): List<SearchPlace> = withContext(Dispatchers.IO) {
+        runCatching {
+            val query = "[out:json][timeout:8];node[\"amenity\"=\"$amenityTag\"](around:15000,$lat,$lon);out body 12;"
+            val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext emptyList()
+            val list = mutableListOf<SearchPlace>()
+            for (i in 0 until elements.length()) {
+                val el = elements.getJSONObject(i)
+                val pLat = el.optDouble("lat", Double.NaN)
+                val pLon = el.optDouble("lon", Double.NaN)
+                if (pLat.isNaN() || pLon.isNaN()) continue
+                val tags = el.optJSONObject("tags")
+                val name = tags?.optString("name", "")?.takeIf { it.isNotBlank() } ?: label
+                val distKm = haversineMeters(lat, lon, pLat, pLon) / 1000.0
+                list.add(SearchPlace(name, pLat, pLon, String.format("Cách %.1f km", distKm)))
+            }
+            list.sortedBy { haversineMeters(lat, lon, it.lat, it.lon) }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun searchVietnamPlaces(
         query: String,
         nearLat: Double = 16.0544,
         nearLon: Double = 108.2022
     ): List<SearchPlace> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val results = mutableListOf<SearchPlace>()
+        val q = query.trim()
+        if (q.isBlank()) return@withContext emptyList()
 
-        runCatching {
-            val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&limit=8")
-            val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
-                connectTimeout = 5000
-                readTimeout = 5000
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
-            for (i in 0 until features.length()) {
-                val feat = features.getJSONObject(i)
-                val props = feat.getJSONObject("properties")
-                val countryCode = props.optString("countrycode", "")
-                if (countryCode.isNotBlank() && !countryCode.equals("VN", ignoreCase = true)) continue
-                val coords = feat.getJSONObject("geometry").getJSONArray("coordinates")
-                val lon = coords.getDouble(0)
-                val lat = coords.getDouble(1)
-                val title = props.optString("name", "").ifBlank { props.optString("street", "Địa điểm") }
-                val sub = listOfNotNull(
-                    props.optString("district", "").takeIf { it.isNotBlank() },
-                    props.optString("city", "").takeIf { it.isNotBlank() },
-                    props.optString("state", "").takeIf { it.isNotBlank() }
-                ).distinct().joinToString(", ")
-                results.add(SearchPlace(name = title, lat = lat, lon = lon, subtitle = sub))
+        // Hỗ trợ dán trực tiếp tọa độ lat, lon (như Vietmap Live Map)
+        val coordRegex = "^\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)\\s*$".toRegex()
+        coordRegex.matchEntire(q)?.let { m ->
+            val pLat = m.groupValues[1].toDoubleOrNull()
+            val pLon = m.groupValues[2].toDoubleOrNull()
+            if (pLat != null && pLon != null && pLat in -90.0..90.0 && pLon in -180.0..180.0) {
+                return@withContext listOf(SearchPlace("Tọa độ: $pLat, $pLon", pLat, pLon, "Điểm tọa độ GPS"))
             }
         }
 
-        runCatching {
-            val nomUrl = URL(
-                "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=6&q=$encoded"
-            )
-            val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
-                connectTimeout = 5000
-                readTimeout = 5000
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val arr = JSONArray(body)
-            for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
-                val parts = obj.optString("display_name").split(",").map { it.trim() }.filter { it.isNotBlank() }
-                val title = parts.firstOrNull() ?: "Địa điểm"
-                val sub = parts.drop(1).take(3).joinToString(", ")
-                results.add(SearchPlace(title, obj.getString("lat").toDouble(), obj.getString("lon").toDouble(), sub))
-            }
+        val qNorm = stripAccents(q)
+        val localMatches = localVietnamCatalog.filter {
+            stripAccents(it.name).contains(qNorm) || stripAccents(it.subtitle).contains(qNorm)
         }
 
-        results.distinctBy { "${it.name}_${(it.lat * 100).toInt()}_${(it.lon * 100).toInt()}" }.take(10)
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        val onlineResults = coroutineScope {
+            val photonJob = async {
+                val list = mutableListOf<SearchPlace>()
+                runCatching {
+                    val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&limit=8")
+                    val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (Android)")
+                        connectTimeout = 4500
+                        readTimeout = 4500
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
+                    for (i in 0 until features.length()) {
+                        val feat = features.getJSONObject(i)
+                        val props = feat.getJSONObject("properties")
+                        val countryCode = props.optString("countrycode", "")
+                        if (countryCode.isNotBlank() && !countryCode.equals("VN", ignoreCase = true)) continue
+                        val coords = feat.getJSONObject("geometry").getJSONArray("coordinates")
+                        val lon = coords.getDouble(0)
+                        val lat = coords.getDouble(1)
+                        val title = props.optString("name", "").ifBlank { props.optString("street", "Địa điểm") }
+                        val distKm = haversineMeters(nearLat, nearLon, lat, lon) / 1000.0
+                        val sub = listOfNotNull(
+                            props.optString("district", "").takeIf { it.isNotBlank() },
+                            props.optString("city", "").takeIf { it.isNotBlank() },
+                            props.optString("state", "").takeIf { it.isNotBlank() },
+                            String.format("Cách %.1f km", distKm)
+                        ).distinct().joinToString(" · ")
+                        list.add(SearchPlace(name = title, lat = lat, lon = lon, subtitle = sub))
+                    }
+                }
+                list
+            }
+
+            val nomJob = async {
+                val list = mutableListOf<SearchPlace>()
+                runCatching {
+                    val nomUrl = URL(
+                        "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&limit=6&q=$encoded"
+                    )
+                    val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (contact@laixeviet.vn)")
+                        connectTimeout = 4500
+                        readTimeout = 4500
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val arr = JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+                        val parts = obj.optString("display_name").split(",").map { it.trim() }.filter { it.isNotBlank() }
+                        val title = parts.firstOrNull() ?: "Địa điểm"
+                        val pLat = obj.getString("lat").toDouble()
+                        val pLon = obj.getString("lon").toDouble()
+                        val distKm = haversineMeters(nearLat, nearLon, pLat, pLon) / 1000.0
+                        val sub = (parts.drop(1).take(2) + String.format("Cách %.1f km", distKm)).joinToString(" · ")
+                        list.add(SearchPlace(title, pLat, pLon, sub))
+                    }
+                }
+                list
+            }
+
+            photonJob.await() + nomJob.await()
+        }
+
+        (localMatches + onlineResults)
+            .distinctBy { "${stripAccents(it.name)}_${(it.lat * 100).toInt()}_${(it.lon * 100).toInt()}" }
+            .take(12)
     }
 
     suspend fun fetchRoadRoutes(
@@ -162,7 +260,7 @@ object RoutingClient {
         avoidTolls: Boolean = false,
         avoidMotorways: Boolean = false
     ): List<NavRoute> = withContext(Dispatchers.IO) {
-        runCatching {
+        val osrmRoutes = runCatching {
             val excludes = buildList {
                 if (avoidTolls) add("toll")
                 if (avoidMotorways) add("motorway")
@@ -179,7 +277,7 @@ object RoutingClient {
             }
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val root = JSONObject(body)
-            val routesArr = root.optJSONArray("routes") ?: return@withContext emptyList()
+            val routesArr = root.optJSONArray("routes") ?: return@runCatching emptyList()
             val out = mutableListOf<NavRoute>()
 
             for (rIdx in 0 until routesArr.length().coerceAtMost(3)) {
@@ -251,6 +349,31 @@ object RoutingClient {
             }
             out
         }.getOrDefault(emptyList())
+
+        if (osrmRoutes.isNotEmpty()) return@withContext osrmRoutes
+
+        val totalDist = haversineMeters(fromLat, fromLon, toLat, toLon).roundToInt().coerceAtLeast(500)
+        val stepsCount = 30
+        val pts = (0..stepsCount).map { i ->
+            val t = i.toDouble() / stepsCount
+            (fromLat + (toLat - fromLat) * t) to (fromLon + (toLon - fromLon) * t)
+        }
+        listOf(
+            NavRoute(
+                routeLabel = "Tuyến dự phòng (Trực tiếp)",
+                summaryRoads = "Quốc lộ 1A",
+                destinationName = destName,
+                destLat = toLat,
+                destLon = toLon,
+                totalDistanceMeters = totalDist,
+                totalDurationSec = (totalDist / 14).coerceAtLeast(60),
+                coordinates = pts,
+                segmentSpeedsKmh = List(stepsCount) { 60.0 },
+                steps = listOf(
+                    RouteStep("Đi thẳng hướng $destName", "Quốc lộ 1A", totalDist, toLat, toLon, 60)
+                )
+            )
+        )
     }
 
     suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {

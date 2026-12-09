@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,8 +94,10 @@ fun CockpitOverlay(
     audioMode: AudioMode,
     voiceProfile: VoiceProfile,
     searchResults: List<SearchPlace>,
+    recentSearches: List<SearchPlace>,
     isSearching: Boolean,
     onSearchQuery: (String) -> Unit,
+    onSearchCategory: (String, String) -> Unit,
     onSelectDestination: (SearchPlace) -> Unit,
     onSelectRouteIndex: (Int) -> Unit,
     onRouteToPin: () -> Unit,
@@ -106,6 +111,10 @@ fun CockpitOverlay(
     onChangeSimSpeed: (Int) -> Unit,
     onToggleHud: () -> Unit,
     onToggleFollowGps: () -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onCycleMapStyle: () -> Unit,
+    onToggle3dPerspective: () -> Unit,
     onCycleAudioMode: () -> Unit,
     onSelectVoiceProfile: (VoiceProfile) -> Unit,
     onTestVoice: () -> Unit,
@@ -126,7 +135,7 @@ fun CockpitOverlay(
 
     LaunchedEffect(searchText, showSearchSheet) {
         if (showSearchSheet && searchText.trim().length >= 2) {
-            delay(350L)
+            delay(250L)
             onSearchQuery(searchText)
         }
     }
@@ -386,6 +395,17 @@ fun CockpitOverlay(
             }
         }
 
+        // LEFT FLOATING MAP UPGRADE CONTROLS (2D/3D, Style, Zoom +/-)
+        Column(
+            modifier = Modifier.align(Alignment.CenterStart),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SmallFloatingButton(if (settings.is3dPerspective) "3D" else "2D", Color(0xE60F172A)) { onToggle3dPerspective() }
+            SmallFloatingButton("🗺️", Color(0xE60F172A)) { onCycleMapStyle() }
+            SmallFloatingButton("+", Color(0xE60F172A)) { onZoomIn() }
+            SmallFloatingButton("-", Color(0xE60F172A)) { onZoomOut() }
+        }
+
         // RIGHT FLOATING CONTROLS
         Column(
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -451,8 +471,9 @@ fun CockpitOverlay(
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("🚗 Tốc độ giả lập: $simSpeedKmh km/h", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("Kéo để thử quá tốc độ", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text("🚗 Giả lập: $simSpeedKmh km/h", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Dừng giả lập", color = Color(0xFFEF4444), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { onToggleSimulating() })
                     }
                     Slider(
                         value = simSpeedKmh.toFloat(),
@@ -474,7 +495,7 @@ fun CockpitOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    val destTitle = activeRoute?.destinationName ?: "Chạm 🎙️ để nói điểm đến hoặc ghim"
+                    val destTitle = activeRoute?.destinationName ?: "Chạm 🔍 Tìm đường hoặc 🎙️"
                     val kmText = if (activeRoute != null) {
                         val km = activeRoute.totalDistanceMeters / 1000.0
                         val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
@@ -482,7 +503,7 @@ fun CockpitOverlay(
                         val altTag = if (routes.size > 1) " · ${routes.size} tuyến" else ""
                         String.format("%.1f km · %d phút (%s%s)", km, mins, statusTag, altTag)
                     } else {
-                        "Ví dụ: \"Tìm đường đi Nha Trang\""
+                        "Bản đồ: ${settings.mapStyleMode.label}"
                     }
                     Text(destTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(kmText, color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -515,6 +536,7 @@ fun CockpitOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .align(Alignment.Center)
                     .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
                     .border(1.dp, Color(0xFF818CF8), RoundedCornerShape(20.dp))
@@ -527,12 +549,7 @@ fun CockpitOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("🤖 Trợ lý AI Lái Xe Việt", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Đóng",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable { showAiSheet = false }.padding(4.dp)
-                    )
+                    Text("Đóng", color = Color(0xFF94A3B8), fontSize = 13.sp, modifier = Modifier.clickable { showAiSheet = false }.padding(4.dp))
                 }
                 Button(
                     onClick = {
@@ -618,13 +635,8 @@ fun CockpitOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("🗺️ Tuyến đường & Chi tiết lộ trình", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Đóng",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { showRouteDetailsSheet = false }.padding(4.dp)
-                    )
+                    Text("Đóng", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { showRouteDetailsSheet = false }.padding(4.dp))
                 }
 
                 routes.forEachIndexed { idx, r ->
@@ -683,11 +695,12 @@ fun CockpitOverlay(
             }
         }
 
-        // NATIONWIDE SEARCH MODAL
+        // NATIONWIDE SEARCH MODAL (WITH IME PADDING & INSTANT LOCAL + ONLINE SEARCH)
         if (showSearchSheet) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .align(Alignment.TopCenter)
                     .background(Color(0xFA0F172A), RoundedCornerShape(18.dp))
                     .border(1.dp, Color(0xFF334155), RoundedCornerShape(18.dp))
@@ -712,6 +725,8 @@ fun CockpitOverlay(
                         onValueChange = { searchText = it },
                         placeholder = { Text("Nhập địa danh, đường, tỉnh...", fontSize = 13.sp) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onSearchQuery(searchText) }),
                         modifier = Modifier.weight(1f),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
@@ -761,6 +776,55 @@ fun CockpitOverlay(
                     }
                 }
 
+                // Danh mục tìm kiếm nhanh quanh xe (học hỏi Google Maps & Vietmap Live)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        Triple("fuel", "Trạm xăng", "⛽ Trạm xăng"),
+                        Triple("charging_station", "Trạm sạc EV", "⚡ Sạc EV"),
+                        Triple("parking", "Bãi đỗ xe", "🅿️ Bãi đỗ"),
+                        Triple("restaurant", "Quán ăn", "🍜 Quán ăn"),
+                        Triple("hospital", "Bệnh viện", "🏥 Bệnh viện")
+                    ).forEach { (tag, lbl, chipText) ->
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF064E3B), RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0xFF10B981), RoundedCornerShape(8.dp))
+                                .clickable { onSearchCategory(tag, lbl) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) { Text(chipText, color = Color(0xFFA7F3D0), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+
+                if (searchText.isBlank() && searchResults.isEmpty() && recentSearches.isNotEmpty()) {
+                    Text("Tìm gần đây:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    LazyColumn(modifier = Modifier.heightIn(max = 150.dp)) {
+                        items(recentSearches) { place ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onSelectDestination(place)
+                                        showSearchSheet = false
+                                    }
+                                    .padding(vertical = 7.dp, horizontal = 6.dp)
+                            ) {
+                                Text("🕒 ${place.name}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                if (place.subtitle.isNotBlank()) Text(place.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                            }
+                            HorizontalDivider(color = Color(0xFF1E293B))
+                        }
+                    }
+                }
+
+                if (isSearching && searchResults.isEmpty()) {
+                    Text("⏳ Đang tìm kiếm địa điểm toàn quốc...", color = Color(0xFF93C5FD), fontSize = 12.sp)
+                } else if (searchText.trim().length >= 2 && !isSearching && searchResults.isEmpty()) {
+                    Text("Không tìm thấy địa điểm khớp. Hãy thử tên tỉnh/thành hoặc bấm gợi ý phía trên.", color = Color(0xFFFBBF24), fontSize = 12.sp)
+                }
+
                 if (searchResults.isNotEmpty()) {
                     LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
                         items(searchResults) { place ->
@@ -783,7 +847,7 @@ fun CockpitOverlay(
             }
         }
 
-        // VIETMAP LIVE-INSPIRED 5-TAB SETTINGS MODAL (INCLUDING OTA UPDATE)
+        // 5-TAB SETTINGS MODAL
         if (showSettingsSheet) {
             Column(
                 modifier = Modifier
@@ -801,13 +865,8 @@ fun CockpitOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("⚙️ Cài đặt Lái Xe Việt", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Xong",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { showSettingsSheet = false }.padding(4.dp)
-                    )
+                    Text("Xong", color = Color(0xFF38BDF8), fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { showSettingsSheet = false }.padding(4.dp))
                 }
 
                 Row(
@@ -870,6 +929,16 @@ fun CockpitOverlay(
                         }
 
                         SettingsTab.NAV -> {
+                            OptionChipRow(
+                                title = "Chế độ bản đồ:",
+                                options = MapStyleMode.entries.map { it to it.label },
+                                selected = settings.mapStyleMode
+                            ) { onUpdateSettings(settings.copy(mapStyleMode = it)) }
+
+                            SettingsSwitchRow("🏙️ Góc nhìn 3D nghiêng khi lái xe", settings.is3dPerspective) {
+                                onUpdateSettings(settings.copy(is3dPerspective = !settings.is3dPerspective))
+                            }
+
                             OptionChipRow(
                                 title = "Đọc ngã rẽ tiếp theo:",
                                 options = listOf(20 to "20m", 50 to "50m"),
@@ -978,11 +1047,11 @@ fun CockpitOverlay(
                             ) {
                                 Text("✨ Thông tin cập nhật thêm", color = Color(0xFFFBBF24), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 val notes = latestRelease?.changelog ?: """
+                                    • Nâng cấp bản đồ 3 chế độ (3D Sáng, Ban đêm, Vệ tinh) & nút 2D/3D, Zoom +/-
+                                    • Sửa tìm đường toàn quốc tức thì (hỗ trợ gõ không dấu)
+                                    • Sửa chế độ giả lập di chuyển mượt kèm tuyến dự phòng
                                     • Tốc độ thực Thông tư 38/2024 & cự ly an toàn 35m–100m
-                                    • Chỉ cảnh báo Camera toàn quốc & trạm thu phí BOT
-                                    • Trợ lý AI & tìm đường bằng giọng nói tiếng Việt
-                                    • Bộ cài đặt GPS AI, bù tốc độ, âm ding, tránh BOT
-                                    • Tự động cập nhật OTA trực tiếp từ GitHub Releases
+                                    • Trợ lý AI & tìm đường giọng nói, cập nhật OTA qua GitHub
                                 """.trimIndent()
                                 Text(notes, color = Color(0xFFCBD5E1), fontSize = 11.sp)
                             }

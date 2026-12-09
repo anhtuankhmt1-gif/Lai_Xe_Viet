@@ -58,6 +58,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val defaultLat = 11.5964
     private val defaultLon = 108.9736
     private val openFreeMap3DStyle = "https://tiles.openfreemap.org/styles/liberty"
+    private val darkNightStyleUrl = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+    private val satelliteStyleJson = """
+        {
+          "version": 8,
+          "sources": {
+            "esri-sat": {
+              "type": "raster",
+              "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+              "tileSize": 256
+            }
+          },
+          "layers": [
+            {"id": "esri-sat-tiles", "type": "raster", "source": "esri-sat", "minzoom": 0, "maxzoom": 19}
+          ]
+        }
+    """.trimIndent()
     private val osmFallbackStyleJson = """
         {
           "version": 8,
@@ -165,7 +181,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var selectedRouteIndex by remember { mutableIntStateOf(0) }
             var safetyPoints by remember { mutableStateOf(baseSafetyPoints) }
             var searchResults by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
+            var recentSearches by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
             var isSearching by remember { mutableStateOf(false) }
+            var appliedStyleMode by remember { mutableStateOf(MapStyleMode.LIGHT_3D) }
             var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
             var mapViewRef by remember { mutableStateOf<MapView?>(null) }
             var spokenAlertId by remember { mutableStateOf<String?>(null) }
@@ -223,7 +241,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 isFollowGps = true
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(16.5).tilt(55.0).build()
+                        CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(16.5).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
                     )
                 )
             }
@@ -471,7 +489,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (isFollowGps) {
                             mapRef?.animateCamera(
                                 CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).tilt(55.0).zoom(16.5).build()
+                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).tilt(if (settings.is3dPerspective) 55.0 else 0.0).zoom(16.5).build()
                                 )
                             )
                         }
@@ -493,8 +511,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(isSimulating, activeRoute) {
+            LaunchedEffect(isSimulating, selectedRouteIndex) {
                 if (!isSimulating) return@LaunchedEffect
+                isNavigating = true
+                isFollowGps = true
                 if (routes.isEmpty()) {
                     val fetched = RoutingClient.fetchRoadRoutes(
                         carLat, carLon, 11.9980, 109.2150, "Cam Ranh (Giả lập)",
@@ -503,15 +523,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (fetched.isNotEmpty()) {
                         routes = fetched
                         selectedRouteIndex = 0
+                        simIndex = 0
                     }
                 }
                 val pts = routes.getOrNull(selectedRouteIndex)?.coordinates ?: return@LaunchedEffect
                 if (pts.size < 2) return@LaunchedEffect
 
                 while (isSimulating) {
-                    val idx = simIndex.coerceIn(0, pts.lastIndex - 1)
-                    val (aLat, aLon) = pts[idx]
-                    val (bLat, bLon) = pts[idx + 1]
+                    val currentPts = routes.getOrNull(selectedRouteIndex)?.coordinates ?: pts
+                    if (currentPts.size < 2) break
+                    val idx = simIndex.coerceIn(0, currentPts.lastIndex - 1)
+                    val (aLat, aLon) = currentPts[idx]
+                    val (bLat, bLon) = currentPts[idx + 1]
                     carLat = aLat
                     carLon = aLon
                     carBearing = RoutingClient.bearingBetween(aLat, aLon, bLat, bLon)
@@ -527,11 +550,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (isFollowGps) {
                         mapRef?.animateCamera(
                             CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).tilt(55.0).zoom(16.5).build()
+                                CameraPosition.Builder()
+                                    .target(LatLng(aLat, aLon))
+                                    .bearing(carBearing)
+                                    .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                                    .zoom(16.5)
+                                    .build()
                             )
                         )
                     }
-                    simIndex = if (idx + 2 < pts.size) idx + 1 else 0
+                    simIndex = if (idx + 2 < currentPts.size) idx + 1 else 0
                     delay(650L)
                 }
             }
@@ -656,6 +684,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 ))
             }
 
+            LaunchedEffect(settings.mapStyleMode, mapRef) {
+                val map = mapRef ?: return@LaunchedEffect
+                if (appliedStyleMode != settings.mapStyleMode) {
+                    appliedStyleMode = settings.mapStyleMode
+                    val builder = when (settings.mapStyleMode) {
+                        MapStyleMode.LIGHT_3D -> Style.Builder().fromUri(openFreeMap3DStyle)
+                        MapStyleMode.DARK_NIGHT -> Style.Builder().fromUri(darkNightStyleUrl)
+                        MapStyleMode.SATELLITE -> Style.Builder().fromJson(satelliteStyleJson)
+                    }
+                    map.setStyle(builder) { style ->
+                        setupMapLayers(style)
+                    }
+                }
+            }
+
+            LaunchedEffect(settings.is3dPerspective) {
+                val map = mapRef ?: return@LaunchedEffect
+                val cam = map.cameraPosition
+                map.animateCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder(cam)
+                            .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                            .build()
+                    )
+                )
+            }
+
             val turnText = currentStep?.instruction ?: "Nhấn giữ bản đồ để ghim hoặc bấm 🎙️"
             val stepDistText = if (currentStep != null) {
                 val d = RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
@@ -678,6 +733,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                             getMapAsync { map ->
                                 mapRef = map
+                                map.uiSettings.isCompassEnabled = true
                                 map.addOnCameraMoveStartedListener { reason ->
                                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                                         isFollowGps = false
@@ -727,6 +783,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     audioMode = audioMode,
                     voiceProfile = voiceProfile,
                     searchResults = searchResults,
+                    recentSearches = recentSearches,
                     isSearching = isSearching,
                     onSearchQuery = { query ->
                         scope.launch {
@@ -735,7 +792,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             isSearching = false
                         }
                     },
+                    onSearchCategory = { amenityTag, label ->
+                        scope.launch {
+                            isSearching = true
+                            searchResults = RoutingClient.searchNearbyCategory(amenityTag, label, carLat, carLon)
+                            isSearching = false
+                        }
+                    },
                     onSelectDestination = { place ->
+                        recentSearches = (listOf(place) + recentSearches.filterNot { it.name == place.name }).take(6)
                         scope.launch {
                             val fetched = RoutingClient.fetchRoadRoutes(
                                 carLat, carLon, place.lat, place.lon, place.name,
@@ -791,10 +856,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (isFollowGps) {
                             mapRef?.animateCamera(
                                 CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(16.5).tilt(55.0).build()
+                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(16.5).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
                                 )
                             )
                         }
+                    },
+                    onZoomIn = {
+                        mapRef?.animateCamera(CameraUpdateFactory.zoomIn())
+                    },
+                    onZoomOut = {
+                        mapRef?.animateCamera(CameraUpdateFactory.zoomOut())
+                    },
+                    onCycleMapStyle = {
+                        val next = when (settings.mapStyleMode) {
+                            MapStyleMode.LIGHT_3D -> MapStyleMode.DARK_NIGHT
+                            MapStyleMode.DARK_NIGHT -> MapStyleMode.SATELLITE
+                            MapStyleMode.SATELLITE -> MapStyleMode.LIGHT_3D
+                        }
+                        settings = settings.copy(mapStyleMode = next)
+                    },
+                    onToggle3dPerspective = {
+                        settings = settings.copy(is3dPerspective = !settings.is3dPerspective)
                     },
                     onCycleAudioMode = {
                         audioMode = when (audioMode) {
