@@ -1041,19 +1041,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         simIndex = 0
                     },
                         onRouteToPin = {
-                        val pin = pinnedLocation ?: return@CockpitOverlay
-                        scope.launch {
-                            val fetched = RoutingClient.fetchRoadRoutes(
-                                carLat, carLon, pin.first, pin.second, "Điểm đã ghim",
-                                avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
-                            )
-                            if (fetched.isNotEmpty()) {
-                                routes = fetched
-                                selectedRouteIndex = 0
-                                simIndex = 0
-                                isOffRoute = false
-                                enterNavigationState()
-                                speakIfAllowed("Bắt đầu dẫn đường tới điểm đã ghim", isAlert = false, utteranceId = "pin")
+                        pinnedLocation?.let { pin ->
+                            scope.launch {
+                                val fetched = RoutingClient.fetchRoadRoutes(
+                                    carLat, carLon, pin.first, pin.second, "Điểm đã ghim",
+                                    avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
+                                )
+                                if (fetched.isNotEmpty()) {
+                                    routes = fetched
+                                    selectedRouteIndex = 0
+                                    simIndex = 0
+                                    isOffRoute = false
+                                    enterNavigationState()
+                                    speakIfAllowed("Bắt đầu dẫn đường tới điểm đã ghim", isAlert = false, utteranceId = "pin")
+                                }
                             }
                         }
                     },
@@ -1081,13 +1082,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                         onResetNorth = {
                         carBearing = 0.0
-                        val map = mapRef ?: return@CockpitOverlay
-                        map.animateCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()
-                            ),
-                            300
-                        )
+                        mapRef?.let { map ->
+                            map.animateCamera(
+                                CameraUpdateFactory.newCameraPosition(
+                                    CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()
+                                ),
+                                300
+                            )
+                        }
                     },
                         onZoomIn = {
                         mapZoomLevel = (mapZoomLevel + 1.5).coerceIn(4.0, 21.0)
@@ -1184,8 +1186,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                         onRefreshOfflineRegions = { refreshOfflineRegions() },
                         onDownloadAndInstallUpdate = { apkUrl ->
-                        if (isDownloadingUpdate) return@CockpitOverlay
-                        scope.launch {
+                        if (!isDownloadingUpdate) {
+                            scope.launch {
                             isDownloadingUpdate = true
                             downloadProgress = 0f
                             updateStatusText = "Đang tải bản cập nhật..."
@@ -1197,7 +1199,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }.onFailure { err ->
                                 updateStatusText = "Lỗi tải bản cập nhật: ${err.localizedMessage}"
                             }
-                            isDownloadingUpdate = false
+                                isDownloadingUpdate = false
+                            }
                         }
                     }
                     )
