@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,8 +29,23 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: lai-xe-viet-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish GitHub Release for OTA Update
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.2.${{ github.run_number }}
+          name: Lái Xe Việt v1.2.${{ github.run_number }}
+          body: |
+            Cập nhật tự động từ GitHub (Build #${{ github.run_number }}):
+            - Tốc độ thực theo Thông tư 38/2024/TT-BGTVT & cự ly an toàn 35m–100m
+            - Chỉ cảnh báo Camera toàn quốc & trạm thu phí BOT kèm giá vé
+            - Trợ lý AI & tìm đường bằng ra lệnh giọng nói tiếng Việt
+            - Bộ cài đặt chuẩn Vietmap Live (GPS AI, bù tốc độ, âm ding, tránh BOT)
+            - Hỗ trợ cập nhật OTA trực tiếp trong Cài đặt
+          files: app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true

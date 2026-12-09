@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import vn.laixeviet.nav.BuildConfig
 import vn.laixeviet.nav.engine.*
 
 data class ConvoyMember(
@@ -57,7 +58,8 @@ private enum class SettingsTab(val label: String) {
     ALERTS("Cảnh báo"),
     NAV("Dẫn đường"),
     AI_GPS("AI & GPS"),
-    AUTO_OTHER("Auto & Khác")
+    AUTO_OTHER("Auto & Khác"),
+    UPDATE("Cập nhật")
 }
 
 @Composable
@@ -74,6 +76,11 @@ fun CockpitOverlay(
     pinnedLocation: Pair<Double, Double>?,
     aiReplyBanner: String?,
     settings: AppSettings,
+    latestRelease: ReleaseInfo?,
+    updateStatusText: String?,
+    isCheckingUpdate: Boolean,
+    isDownloadingUpdate: Boolean,
+    downloadProgress: Float,
     isHudMode: Boolean,
     isNavigating: Boolean,
     isSimulating: Boolean,
@@ -103,6 +110,8 @@ fun CockpitOverlay(
     onSelectVoiceProfile: (VoiceProfile) -> Unit,
     onTestVoice: () -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeRoute = routes.getOrNull(selectedRouteIndex)
@@ -273,6 +282,24 @@ fun CockpitOverlay(
                 }
             }
 
+            if (latestRelease?.hasUpdate == true) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xF20369A1), RoundedCornerShape(12.dp))
+                        .clickable {
+                            activeSettingsTab = SettingsTab.UPDATE
+                            showSettingsSheet = true
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🔄 Có bản cập nhật mới ${latestRelease.tagName} trên GitHub", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Cập nhật", color = Color(0xFFBAE6FD), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+
             if (!aiReplyBanner.isNullOrBlank()) {
                 Row(
                     modifier = Modifier
@@ -369,7 +396,10 @@ fun CockpitOverlay(
             }
             SmallFloatingButton("📍", if (isFollowGps) Color(0xFF2563EB) else Color(0xE60F172A)) { onToggleFollowGps() }
             SmallFloatingButton("HUD", Color(0xE60F172A)) { onToggleHud() }
-            SmallFloatingButton("⚙️", Color(0xE60F172A)) { showSettingsSheet = true }
+            SmallFloatingButton(
+                if (latestRelease?.hasUpdate == true) "⚙️•" else "⚙️",
+                if (latestRelease?.hasUpdate == true) Color(0xFF0369A1) else Color(0xE60F172A)
+            ) { showSettingsSheet = true }
         }
 
         // BOTTOM AREA
@@ -753,12 +783,12 @@ fun CockpitOverlay(
             }
         }
 
-        // VIETMAP LIVE-INSPIRED TABBED SETTINGS MODAL
+        // VIETMAP LIVE-INSPIRED 5-TAB SETTINGS MODAL (INCLUDING OTA UPDATE)
         if (showSettingsSheet) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 560.dp)
+                    .heightIn(max = 580.dp)
                     .align(Alignment.Center)
                     .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
                     .border(1.dp, Color(0xFF334155), RoundedCornerShape(20.dp))
@@ -922,6 +952,84 @@ fun CockpitOverlay(
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
                             ) {
                                 Text("↺ Đặt lại mặc định", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        SettingsTab.UPDATE -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("📱 Thông tin phiên bản hiện tại", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Phiên bản: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color.White, fontSize = 12.sp)
+                                Text("Gói ứng dụng: ${BuildConfig.APPLICATION_ID}", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                Text("Nguồn cập nhật: GitHub Releases (OTA qua mạng)", color = Color(0xFF34D399), fontSize = 11.sp)
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("✨ Thông tin cập nhật thêm", color = Color(0xFFFBBF24), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                val notes = latestRelease?.changelog ?: """
+                                    • Tốc độ thực Thông tư 38/2024 & cự ly an toàn 35m–100m
+                                    • Chỉ cảnh báo Camera toàn quốc & trạm thu phí BOT
+                                    • Trợ lý AI & tìm đường bằng giọng nói tiếng Việt
+                                    • Bộ cài đặt GPS AI, bù tốc độ, âm ding, tránh BOT
+                                    • Tự động cập nhật OTA trực tiếp từ GitHub Releases
+                                """.trimIndent()
+                                Text(notes, color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                            }
+
+                            if (!updateStatusText.isNullOrBlank()) {
+                                Text(updateStatusText, color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+
+                            if (isDownloadingUpdate) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Đang tải bản cập nhật: ${(downloadProgress * 100).toInt()}%", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    LinearProgressIndicator(
+                                        progress = { downloadProgress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = Color(0xFF34D399)
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = onCheckForUpdate,
+                                enabled = !isCheckingUpdate && !isDownloadingUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                            ) {
+                                Text(
+                                    if (isCheckingUpdate) "⏳ Đang kiểm tra GitHub..." else "🔍 Kiểm tra cập nhật từ GitHub",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            if (latestRelease != null && latestRelease.hasUpdate) {
+                                Button(
+                                    onClick = { onDownloadAndInstallUpdate(latestRelease.downloadUrl) },
+                                    enabled = !isDownloadingUpdate,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
+                                ) {
+                                    Text(
+                                        "⬇️ Tải & Cài đặt ${latestRelease.tagName}",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

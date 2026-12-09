@@ -142,6 +142,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var speedKmh by remember { mutableIntStateOf(0) }
             var speedLimit by remember { mutableIntStateOf(50) }
             var settings by remember { mutableStateOf(AppSettings()) }
+            var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+            var updateStatusText by remember { mutableStateOf<String?>(null) }
+            var isCheckingUpdate by remember { mutableStateOf(false) }
+            var isDownloadingUpdate by remember { mutableStateOf(false) }
+            var downloadProgress by remember { mutableFloatStateOf(0f) }
             var isHudMode by remember { mutableStateOf(false) }
             var isNavigating by remember { mutableStateOf(false) }
             var isSimulating by remember { mutableStateOf(false) }
@@ -173,6 +178,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 carLat to carLon
             }
             val safeDistanceMeters = RoutingClient.safeFollowingDistanceMeters(speedKmh.coerceAtLeast(speedLimit))
+
+            fun checkUpdate(silent: Boolean = false) {
+                if (isCheckingUpdate) return
+                scope.launch {
+                    isCheckingUpdate = true
+                    if (!silent) updateStatusText = "Đang kiểm tra phiên bản mới trên GitHub..."
+                    val res = OtaUpdateManager.checkLatestRelease()
+                    res.onSuccess { info ->
+                        latestRelease = info
+                        updateStatusText = if (info.hasUpdate) {
+                            "Đã tìm thấy bản mới ${info.tagName} (${info.publishedAt})!"
+                        } else if (!silent) {
+                            "Bạn đang dùng phiên bản mới nhất (${info.tagName})."
+                        } else null
+                    }.onFailure { err ->
+                        if (!silent) updateStatusText = err.localizedMessage ?: "Không kiểm tra được cập nhật."
+                    }
+                    isCheckingUpdate = false
+                }
+            }
 
             fun playAlertDing() {
                 if (settings.dingOnAlert && audioMode != AudioMode.MUTE) {
@@ -347,6 +372,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             LaunchedEffect(Unit) {
+                checkUpdate(silent = true)
                 val osmPoints = RoutingClient.fetchOverpassSafetyPoints(defaultLat, defaultLon)
                 if (osmPoints.isNotEmpty()) safetyPoints = (baseSafetyPoints + osmPoints).distinctBy { it.id }
             }
@@ -686,6 +712,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     pinnedLocation = pinnedLocation,
                     aiReplyBanner = aiReplyBanner,
                     settings = settings,
+                    latestRelease = latestRelease,
+                    updateStatusText = updateStatusText,
+                    isCheckingUpdate = isCheckingUpdate,
+                    isDownloadingUpdate = isDownloadingUpdate,
+                    downloadProgress = downloadProgress,
                     isHudMode = isHudMode,
                     isNavigating = isNavigating,
                     isSimulating = isSimulating,
@@ -780,7 +811,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             tts?.speak("Xin chào, tôi là trợ lý dẫn đường Lái Xe Việt", TextToSpeech.QUEUE_FLUSH, null, "test")
                         }
                     },
-                    onUpdateSettings = { settings = it }
+                    onUpdateSettings = { settings = it },
+                    onCheckForUpdate = { checkUpdate(silent = false) },
+                    onDownloadAndInstallUpdate = { apkUrl ->
+                        if (isDownloadingUpdate) return@CockpitOverlay
+                        scope.launch {
+                            isDownloadingUpdate = true
+                            downloadProgress = 0f
+                            updateStatusText = "Đang tải bản cập nhật..."
+                            val res = OtaUpdateManager.downloadAndInstallApk(this@MainActivity, apkUrl) { p ->
+                                downloadProgress = p
+                            }
+                            res.onSuccess {
+                                updateStatusText = "Đã tải xong! Hãy bấm Cài đặt / Cập nhật trên màn hình."
+                            }.onFailure { err ->
+                                updateStatusText = "Lỗi tải bản cập nhật: ${err.localizedMessage}"
+                            }
+                            isDownloadingUpdate = false
+                        }
+                    }
                 )
             }
         }
