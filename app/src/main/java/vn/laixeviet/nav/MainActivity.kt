@@ -8,14 +8,6 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
-import android.net.Uri
-import android.provider.Settings
-import org.maplibre.android.geometry.LatLngBounds
-import org.maplibre.android.offline.OfflineManager
-import org.maplibre.android.offline.OfflineRegion
-import org.maplibre.android.offline.OfflineRegionError
-import org.maplibre.android.offline.OfflineRegionStatus
-import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
 import android.os.Looper
 import android.view.Gravity
 import android.speech.RecognizerIntent
@@ -83,50 +75,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
           ]
         }
     """.trimIndent()
-    private val vietnamOfflineStyleJson = """
-        {
-          "version": 8,
-          "sources": {
-            "vn-base": {
-              "type": "geojson",
-              "data": {
-                "type": "FeatureCollection",
-                "features": [
-                  {
-                    "type": "Feature",
-                    "properties": {"kind": "mainland"},
-                    "geometry": {
-                      "type": "Polygon",
-                      "coordinates": [[
-                        [102.15,22.40],[103.50,22.80],[105.30,23.35],[106.75,21.85],[108.05,21.50],
-                        [106.80,20.80],[105.90,19.80],[105.70,18.60],[106.65,17.45],[107.60,16.50],
-                        [108.35,15.85],[109.25,13.80],[109.45,12.60],[109.20,11.80],[108.95,11.30],
-                        [108.10,10.90],[107.10,10.35],[106.60,9.60],[105.15,8.60],[104.80,9.20],
-                        [104.45,10.40],[105.75,10.90],[106.05,11.60],[107.55,12.40],[107.60,14.50],
-                        [107.40,16.00],[106.20,17.50],[104.90,19.30],[103.80,20.80],[102.15,22.40]
-                      ]]
-                    }
-                  },
-                  {
-                    "type": "Feature",
-                    "properties": {"kind": "islands"},
-                    "geometry": {
-                      "type": "MultiPoint",
-                      "coordinates": [[111.61,16.53],[112.33,16.83],[111.92,8.64],[114.30,10.38]]
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "layers": [
-            {"id": "bg", "type": "background", "paint": {"background-color": "#0B192C"}},
-            {"id": "vn-land", "type": "fill", "source": "vn-base", "filter": ["==", "kind", "mainland"], "paint": {"fill-color": "#1E293B", "fill-outline-color": "#38BDF8"}},
-            {"id": "vn-islands", "type": "circle", "source": "vn-base", "filter": ["==", "kind", "islands"], "paint": {"circle-radius": 5, "circle-color": "#FBBF24"}}
-          ]
-        }
-    """.trimIndent()
-
     private val osmFallbackStyleJson = """
         {
           "version": 8,
@@ -234,19 +182,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var selectedRouteIndex by remember { mutableIntStateOf(0) }
             var safetyPoints by remember { mutableStateOf(baseSafetyPoints) }
             var searchResults by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
-            var recentSearches by remember { mutableStateOf(OfflineRouteCache.loadRecentSearches(this@MainActivity)) }
-            var incidents by remember {
-                mutableStateOf(
-                    listOf(
-                        CommunityIncident("inc_demo_1", "Kẹt xe nhẹ", "🚗", 11.6520, 109.0020, 3),
-                        CommunityIncident("inc_demo_2", "CSGT / Kiểm tra tốc độ", "👮", 11.7410, 109.0410, 5)
-                    )
-                )
-            }
-            var offlineCacheStatus by remember { mutableStateOf<String?>(null) }
-            var downloadedOfflineRegions by remember { mutableStateOf<List<DownloadedRegionInfo>>(emptyList()) }
-            var offlineDownloadProgress by remember { mutableIntStateOf(0) }
-            var isFloatingBubbleActive by remember { mutableStateOf(FloatingBubbleState.isRunning) }
+            var recentSearches by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
             var isSearching by remember { mutableStateOf(false) }
             var appliedStyleMode by remember { mutableStateOf(MapStyleMode.LIGHT_3D) }
             var mapZoomLevel by remember { mutableDoubleStateOf(16.0) }
@@ -256,7 +192,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var spokenTollId by remember { mutableStateOf<String?>(null) }
 
             val activeRoute = routes.getOrNull(selectedRouteIndex)
-            val (smoothLat, smoothLon) = if (!isSimulating && settings.aiGpsDenoise) {
+            val (smoothLat, smoothLon) = if (settings.aiGpsDenoise) {
                 kalman.update(carLat, carLon, highNoise = !settings.aiGpsLatencyReduction)
             } else {
                 carLat to carLon
@@ -454,116 +390,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            fun refreshOfflineRegions() {
-                OfflineMapManager.listDownloadedRegions(this@MainActivity) { list ->
-                    downloadedOfflineRegions = list
-                }
-            }
-
-            fun startOfflineDownload(
-                name: String,
-                minLat: Double, minLon: Double, maxLat: Double, maxLon: Double,
-                minZoom: Double = 9.0, maxZoom: Double = 14.0
-            ) {
-                val styleUrl = when (settings.mapStyleMode) {
-                    MapStyleMode.DARK_NIGHT -> darkNightStyleUrl
-                    else -> openFreeMap3DStyle
-                }
-                offlineDownloadProgress = 1
-                offlineCacheStatus = "Đang chuẩn bị tải $name..."
-                OfflineMapManager.downloadRegion(
-                    context = this@MainActivity,
-                    name = name,
-                    styleUrl = styleUrl,
-                    minLat = minLat, minLon = minLon, maxLat = maxLat, maxLon = maxLon,
-                    minZoom = minZoom, maxZoom = maxZoom,
-                    density = resources.displayMetrics.density,
-                    onProgress = { pct, msg ->
-                        offlineDownloadProgress = pct
-                        offlineCacheStatus = msg
-                    },
-                    onComplete = {
-                        offlineDownloadProgress = 100
-                        refreshOfflineRegions()
-                    },
-                    onError = { err ->
-                        offlineDownloadProgress = 0
-                        offlineCacheStatus = "Lỗi tải offline: $err"
-                    }
-                )
-            }
-
             LaunchedEffect(Unit) {
-                refreshOfflineRegions()
                 checkUpdate(silent = true)
                 val osmPoints = RoutingClient.fetchOverpassSafetyPoints(defaultLat, defaultLon)
                 if (osmPoints.isNotEmpty()) safetyPoints = (baseSafetyPoints + osmPoints).distinctBy { it.id }
-            }
-
-            LaunchedEffect(activeRoute) {
-                val r = activeRoute ?: return@LaunchedEffect
-                val routeSigns = RoutingClient.extractRouteTrafficSigns(r)
-                if (routeSigns.isNotEmpty()) {
-                    safetyPoints = (safetyPoints + routeSigns).distinctBy { it.id }
-                }
             }
 
             val currentStep = remember(smoothLat, smoothLon, activeRoute) {
                 activeRoute?.steps?.minByOrNull { RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
             }
 
-            val currentLanes = currentStep?.lanes.orEmpty()
-            val isPeakHourActive = OfflineRouteCache.isPeakHourNow()
-            val nearbyIncident = remember(smoothLat, smoothLon, incidents) {
-                incidents
-                    .map { it to RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon).toInt() }
-                    .filter { it.second <= 1500 }
-                    .minByOrNull { it.second }
-            }
-            val upcomingSpeedSign = remember(cameraAlerts) {
-                cameraAlerts.firstOrNull {
-                    (it.point.category == SafetyCategory.BIEN_BAO || it.point.category == SafetyCategory.CAMERA_TOC_DO) &&
-                        it.point.speedLimitKmh > 0 && it.distanceMeters <= 1200
-                }
-            }
-
-            LaunchedEffect(currentStep, upcomingSpeedSign, cameraAlerts, settings.vehicleType) {
+            LaunchedEffect(currentStep, cameraAlerts) {
                 val nearestCam = cameraAlerts.firstOrNull()
-                val sign = upcomingSpeedSign
-                val baseLimit = when {
-                    sign != null && sign.distanceMeters <= 500 -> sign.point.speedLimitKmh
-                    nearestCam != null && nearestCam.distanceMeters <= 500 && nearestCam.point.speedLimitKmh > 0 -> nearestCam.point.speedLimitKmh
-                    currentStep != null -> currentStep.speedLimitKmh
-                    else -> 50
-                }
-                speedLimit = (baseLimit + settings.vehicleType.speedOffsetKmh).coerceAtLeast(30)
-            }
-
-            LaunchedEffect(speedKmh, speedLimit, cameraAlerts, upcomingSpeedSign, settings.speedWarningMargin) {
-                FloatingBubbleState.speedKmh = speedKmh
-                FloatingBubbleState.speedLimitKmh = speedLimit
-                FloatingBubbleState.isOverSpeed = speedKmh > speedLimit + settings.speedWarningMargin
-                val top = upcomingSpeedSign ?: cameraAlerts.firstOrNull()
-                FloatingBubbleState.alertLine = if (top != null) {
-                    "${top.point.title.take(18)} · ${top.distanceMeters}m"
-                } else {
-                    "Cự ly ≥ ${safeDistanceMeters}m"
-                }
-                isFloatingBubbleActive = FloatingBubbleState.isRunning
-            }
-
-            LaunchedEffect(activeRoute) {
-                val r = activeRoute ?: return@LaunchedEffect
-                OfflineRouteCache.saveLastRoute(this@MainActivity, r)
-                if (settings.autoCacheRouteTiles && r.coordinates.size >= 2) {
-                    val minLat = r.coordinates.minOf { it.first } - 0.05
-                    val maxLat = r.coordinates.maxOf { it.first } + 0.05
-                    val minLon = r.coordinates.minOf { it.second } - 0.05
-                    val maxLon = r.coordinates.maxOf { it.second } + 0.05
-                    val cacheName = "Tuyến ${r.destinationName.take(22)}"
-                    if (downloadedOfflineRegions.none { it.name == cacheName }) {
-                        startOfflineDownload(cacheName, minLat, minLon, maxLat, maxLon, 10.0, 14.0)
-                    }
+                if (nearestCam != null && nearestCam.distanceMeters <= 600 && nearestCam.point.speedLimitKmh > 0) {
+                    speedLimit = nearestCam.point.speedLimitKmh
+                } else if (currentStep != null) {
+                    speedLimit = currentStep.speedLimitKmh
                 }
             }
 
@@ -747,7 +589,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, smoothLat, smoothLon, mapRef) {
+            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, pinnedLocation, settings, isNavigating, smoothLat, smoothLon, mapRef) {
                 mapRef?.getStyle { style ->
                     style.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(buildFeatureCollection(listOf(smoothLat to smoothLon)))
                     style.getSourceAs<GeoJsonSource>("pin-source")?.setGeoJson(
@@ -812,32 +654,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     style.getSourceAs<GeoJsonSource>("ev-source")?.setGeoJson(
                         if (!hideClutter && settings.showEvStations) buildFeatureCollection(evStations.map { it.lat to it.lon }) else emptyFeatureCollection()
                     )
-                    style.getSourceAs<GeoJsonSource>("incident-source")?.setGeoJson(
-                        buildFeatureCollection(incidents.map { it.lat to it.lon })
-                    )
                 }
             }
 
             fun setupMapLayers(style: Style) {
                 style.addSource(GeoJsonSource("alt-route-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("alt-route-layer", "alt-route-source").withProperties(
-                    PropertyFactory.lineWidth(6f), PropertyFactory.lineColor("#64748B"), PropertyFactory.lineOpacity(0.6f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(6f), PropertyFactory.lineColor("#64748B"), PropertyFactory.lineOpacity(0.6f)
                 ))
                 style.addSource(GeoJsonSource("route-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("route-layer", "route-source").withProperties(
-                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor(settings.routeLineColorMode.hexColor), PropertyFactory.lineOpacity(0.65f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(9f), PropertyFactory.lineColor(settings.routeLineColorMode.hexColor), PropertyFactory.lineOpacity(0.65f)
                 ))
                 style.addSource(GeoJsonSource("traffic-green-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-green-layer", "traffic-green-source").withProperties(
-                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#10B981"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(5f), PropertyFactory.lineColor("#10B981"), PropertyFactory.lineOpacity(0.95f)
                 ))
                 style.addSource(GeoJsonSource("traffic-amber-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-amber-layer", "traffic-amber-source").withProperties(
-                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#F59E0B"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(5f), PropertyFactory.lineColor("#F59E0B"), PropertyFactory.lineOpacity(0.95f)
                 ))
                 style.addSource(GeoJsonSource("traffic-red-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-red-layer", "traffic-red-source").withProperties(
-                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(5f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f)
                 ))
                 listOf(
                     Triple("cam-phat-nguoi-src", "cam-phat-nguoi-layer", "#EF4444"),
@@ -866,11 +705,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 style.addLayer(CircleLayer("pin-layer", "pin-source").withProperties(
                     PropertyFactory.circleRadius(10f), PropertyFactory.circleColor("#F59E0B"),
                     PropertyFactory.circleStrokeWidth(3f), PropertyFactory.circleStrokeColor("#FFFFFF")
-                ))
-                style.addSource(GeoJsonSource("incident-source", emptyFeatureCollection()))
-                style.addLayer(CircleLayer("incident-layer", "incident-source").withProperties(
-                    PropertyFactory.circleRadius(9f), PropertyFactory.circleColor("#9333EA"),
-                    PropertyFactory.circleStrokeWidth(2.5f), PropertyFactory.circleStrokeColor("#FFFFFF")
                 ))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
                 style.addLayer(CircleLayer("car-layer", "car-source").withProperties(
@@ -923,8 +757,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             onResume()
                             addOnDidFailLoadingMapListener {
                                 getMapAsync { m ->
-                                    val fallback = if (settings.offlineModeEnabled) vietnamOfflineStyleJson else osmFallbackStyleJson
-                                    m.setStyle(Style.Builder().fromJson(fallback)) { setupMapLayers(it) }
+                                    m.setStyle(Style.Builder().fromJson(osmFallbackStyleJson)) { setupMapLayers(it) }
                                 }
                             }
                             getMapAsync { map ->
@@ -932,7 +765,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 val density = resources.displayMetrics.density
                                 map.setMinZoomPreference(4.0)
                                 map.setMaxZoomPreference(21.0)
-                                map.uiSettings.isCompassEnabled = false
+                                map.uiSettings.isCompassEnabled = true
+                                map.uiSettings.setCompassGravity(Gravity.TOP or Gravity.END)
+                                map.uiSettings.setCompassMargins(0, (148 * density).toInt(), (14 * density).toInt(), 0)
                                 map.uiSettings.isZoomGesturesEnabled = true
                                 map.uiSettings.isTiltGesturesEnabled = true
                                 map.uiSettings.isRotateGesturesEnabled = true
@@ -963,15 +798,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 CockpitOverlay(
                     speedKmh = speedKmh,
                     speedLimitKmh = speedLimit,
-                    carBearing = carBearing,
-                    upcomingSpeedSign = upcomingSpeedSign,
-                    currentLanes = currentLanes,
-                    nearbyIncident = nearbyIncident,
-                    isPeakHourActive = isPeakHourActive,
-                    isFloatingBubbleActive = isFloatingBubbleActive,
-                    offlineCacheStatus = offlineCacheStatus,
-                    downloadedOfflineRegions = downloadedOfflineRegions,
-                    offlineDownloadProgress = offlineDownloadProgress,
                     safeDistanceMeters = safeDistanceMeters,
                     turnText = turnText,
                     nextStepDistText = stepDistText,
@@ -1015,7 +841,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                     onSelectDestination = { place ->
                         recentSearches = (listOf(place) + recentSearches.filterNot { it.name == place.name }).take(6)
-                        OfflineRouteCache.saveRecentSearches(this@MainActivity, recentSearches)
                         scope.launch {
                             val fetched = RoutingClient.fetchRoadRoutes(
                                 carLat, carLon, place.lat, place.lon, place.name,
@@ -1076,16 +901,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             )
                         }
                     },
-                    onResetNorth = {
-                        carBearing = 0.0
-                        val map = mapRef ?: return@CockpitOverlay
-                        map.animateCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()
-                            ),
-                            300
-                        )
-                    },
                     onZoomIn = {
                         mapZoomLevel = (mapZoomLevel + 1.5).coerceIn(4.0, 21.0)
                         mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
@@ -1122,64 +937,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                     onUpdateSettings = { settings = it },
                     onCheckForUpdate = { checkUpdate(silent = false) },
-                    onReportIncident = { type, emoji ->
-                        val inc = CommunityIncident(
-                            id = "inc_${System.currentTimeMillis()}",
-                            type = type,
-                            emoji = emoji,
-                            lat = smoothLat,
-                            lon = smoothLon
-                        )
-                        incidents = listOf(inc) + incidents
-                        aiReplyBanner = "Đã báo cáo $emoji $type tại vị trí hiện tại."
-                        speakIfAllowed("Đã ghi nhận báo cáo $type", false, "inc_rep")
-                    },
-                    onConfirmIncident = { incId ->
-                        incidents = incidents.map { if (it.id == incId) it.copy(confirmCount = it.confirmCount + 1) else it }
-                    },
-                    onDismissIncident = { incId ->
-                        incidents = incidents.filterNot { it.id == incId }
-                    },
-                    onToggleFloatingBubble = {
-                        if (FloatingBubbleState.isRunning) {
-                            stopService(Intent(this@MainActivity, FloatingSpeedBubbleService::class.java))
-                            isFloatingBubbleActive = false
-                        } else if (!Settings.canDrawOverlays(this@MainActivity)) {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:$packageName")
-                            )
-                            startActivity(intent)
-                            aiReplyBanner = "Hãy cấp quyền Hiển thị trên ứng dụng khác rồi bấm lại nút 🫧."
-                        } else {
-                            startService(Intent(this@MainActivity, FloatingSpeedBubbleService::class.java))
-                            isFloatingBubbleActive = true
-                            aiReplyBanner = "Đã bật bong bóng tốc độ nổi — có thể mở Google Maps song song."
-                        }
-                    },
-                    onDownloadOfflineMap = {
-                        startOfflineDownload(
-                            name = "Quanh xe (${String.format("%.2f, %.2f", carLat, carLon)})",
-                            minLat = carLat - 0.22, minLon = carLon - 0.22,
-                            maxLat = carLat + 0.22, maxLon = carLon + 0.22,
-                            minZoom = 9.0, maxZoom = 15.0
-                        )
-                    },
-                    onDownloadPresetOfflineRegion = { preset ->
-                        startOfflineDownload(
-                            name = preset.name,
-                            minLat = preset.minLat, minLon = preset.minLon,
-                            maxLat = preset.maxLat, maxLon = preset.maxLon,
-                            minZoom = preset.minZoom, maxZoom = preset.maxZoom
-                        )
-                    },
-                    onDeleteOfflineRegion = { regId ->
-                        OfflineMapManager.deleteRegion(this@MainActivity, regId) {
-                            refreshOfflineRegions()
-                            offlineCacheStatus = "Đã xóa vùng bản đồ ngoại tuyến."
-                        }
-                    },
-                    onRefreshOfflineRegions = { refreshOfflineRegions() },
                     onDownloadAndInstallUpdate = { apkUrl ->
                         if (isDownloadingUpdate) return@CockpitOverlay
                         scope.launch {

@@ -70,15 +70,6 @@ private enum class SettingsTab(val label: String) {
 fun CockpitOverlay(
     speedKmh: Int,
     speedLimitKmh: Int,
-    carBearing: Double,
-    upcomingSpeedSign: ConeAlert?,
-    currentLanes: List<LaneInfo>,
-    nearbyIncident: Pair<CommunityIncident, Int>?,
-    isPeakHourActive: Boolean,
-    isFloatingBubbleActive: Boolean,
-    offlineCacheStatus: String?,
-    downloadedOfflineRegions: List<DownloadedRegionInfo>,
-    offlineDownloadProgress: Int,
     safeDistanceMeters: Int,
     turnText: String,
     nextStepDistText: String,
@@ -121,7 +112,6 @@ fun CockpitOverlay(
     onChangeSimSpeed: (Int) -> Unit,
     onToggleHud: () -> Unit,
     onToggleFollowGps: () -> Unit,
-    onResetNorth: () -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onCycleMapStyle: () -> Unit,
@@ -131,14 +121,6 @@ fun CockpitOverlay(
     onTestVoice: () -> Unit,
     onUpdateSettings: (AppSettings) -> Unit,
     onCheckForUpdate: () -> Unit,
-    onReportIncident: (String, String) -> Unit,
-    onConfirmIncident: (String) -> Unit,
-    onDismissIncident: (String) -> Unit,
-    onToggleFloatingBubble: () -> Unit,
-    onDownloadOfflineMap: () -> Unit,
-    onDownloadPresetOfflineRegion: (OfflinePresetRegion) -> Unit,
-    onDeleteOfflineRegion: (Long) -> Unit,
-    onRefreshOfflineRegions: () -> Unit,
     onDownloadAndInstallUpdate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -148,7 +130,6 @@ fun CockpitOverlay(
     var activeSettingsTab by remember { mutableStateOf(SettingsTab.ALERTS) }
     var showRouteDetailsSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
-    var showReportSheet by remember { mutableStateOf(false) }
     var aiInputText by remember { mutableStateOf("") }
 
     LaunchedEffect(aiInputText, showAiSheet) {
@@ -247,46 +228,13 @@ fun CockpitOverlay(
                     ) {
                         Text("🎙️", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
-
-                }
-            }
-
-            if (currentLanes.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .background(Color(0xEE0F172A), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFF10B981), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Làn đường:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    currentLanes.forEach { lane ->
-                        val ind = lane.indications.firstOrNull() ?: "straight"
-                        val arrow = when {
-                            ind.contains("uturn") -> "↺"
-                            ind.contains("slight left") -> "↖"
-                            ind.contains("left") -> "↰"
-                            ind.contains("slight right") -> "↗"
-                            ind.contains("right") -> "↱"
-                            else -> "↑"
-                        }
-                        Box(
-                            modifier = Modifier
-                                .background(
-                                    if (lane.valid) Color(0xFF059669) else Color(0xFF1E293B),
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                arrow,
-                                color = if (lane.valid) Color.White else Color(0xFF64748B),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .background(Color(0xFF4F46E5), RoundedCornerShape(10.dp))
+                            .clickable { showAiSheet = true }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text("🤖 Tìm & AI", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -329,20 +277,6 @@ fun CockpitOverlay(
                     ) {
                         Text("≥ ${safeDistanceMeters}m", color = Color(0xFF38BDF8), fontSize = 14.sp, fontWeight = FontWeight.Black)
                         Text("Cự ly", color = Color(0xFF94A3B8), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    }
-                    if (upcomingSpeedSign != null && upcomingSpeedSign.point.speedLimitKmh > 0) {
-                        val d = upcomingSpeedSign.distanceMeters
-                        val dStr = if (d >= 1000) String.format("%.1fkm", d / 1000.0) else "${d}m"
-                        Column(
-                            modifier = Modifier
-                                .background(Color(0xE678350F), RoundedCornerShape(12.dp))
-                                .border(1.dp, Color(0xFFFACC15), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("🛑 ${upcomingSpeedSign.point.speedLimitKmh}", color = Color(0xFFFACC15), fontSize = 14.sp, fontWeight = FontWeight.Black)
-                            Text(dStr, color = Color(0xFFFDE68A), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
 
@@ -441,54 +375,6 @@ fun CockpitOverlay(
                 }
             }
 
-            if (isPeakHourActive && settings.peakHourRestrictions && settings.vehicleType != VehicleType.CAR) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xEE7C2D12), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        "⏰ Giờ cao điểm (${settings.vehicleType.label}): Chú ý tuyến cấm xe tải/khách",
-                        color = Color(0xFFFED7AA),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            if (nearbyIncident != null) {
-                val (inc, dist) = nearbyIncident
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xEE4C1D95), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFFA78BFA), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${inc.emoji} ${inc.type} (${dist}m)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("${inc.confirmCount} người xác nhận", color = Color(0xFFDDD6FE), fontSize = 10.sp)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .background(Color(0xFF059669), RoundedCornerShape(8.dp))
-                                .clickable { onConfirmIncident(inc.id) }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                        ) { Text("👍 Vẫn còn", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                        Box(
-                            modifier = Modifier
-                                .background(Color(0xFFDC2626), RoundedCornerShape(8.dp))
-                                .clickable { onDismissIncident(inc.id) }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                        ) { Text("👎 Đã hết", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                    }
-                }
-            }
-
             if (settings.showTollAlerts && nearestToll != null) {
                 val (toll, dist) = nearestToll
                 Row(
@@ -518,31 +404,15 @@ fun CockpitOverlay(
             SmallFloatingButton("🗺️", Color(0xE60F172A)) { onCycleMapStyle() }
             SmallFloatingButton("+", Color(0xE60F172A)) { onZoomIn() }
             SmallFloatingButton("-", Color(0xE60F172A)) { onZoomOut() }
-            SmallFloatingButton("⚠️", Color(0xFFB45309)) { showReportSheet = true }
-            SmallFloatingButton("🫧", if (isFloatingBubbleActive) Color(0xFF0284C7) else Color(0xE60F172A)) { onToggleFloatingBubble() }
         }
 
-        // RIGHT FLOATING CONTROLS (AI, LA BÀN, ĐỊNH VỊ, HUD, CÀI ĐẶT)
+        // RIGHT FLOATING CONTROLS
         Column(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (settings.showFloatingAiBubble) {
                 SmallFloatingButton("🤖", Color(0xFF4F46E5)) { showAiSheet = true }
-            }
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(Color(0xE60F172A), CircleShape)
-                    .border(1.dp, Color(0xFFF59E0B), CircleShape)
-                    .clickable { onResetNorth() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "🧭",
-                    fontSize = 18.sp,
-                    modifier = Modifier.graphicsLayer { rotationZ = -carBearing.toFloat() }
-                )
             }
             SmallFloatingButton("📍", if (isFollowGps) Color(0xFF2563EB) else Color(0xE60F172A)) { onToggleFollowGps() }
             SmallFloatingButton("HUD", Color(0xE60F172A)) { onToggleHud() }
@@ -861,70 +731,6 @@ fun CockpitOverlay(
             }
         }
 
-        // COMMUNITY INCIDENT REPORT MODAL
-        if (showReportSheet) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { showReportSheet = false }
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.Center)
-                        .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
-                        .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(20.dp))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {}
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("⚠️ Báo cáo sự cố giao thông", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("Đóng", color = Color(0xFF94A3B8), fontSize = 13.sp,
-                            modifier = Modifier.clickable { showReportSheet = false }.padding(4.dp))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            "🚗" to "Kẹt xe",
-                            "💥" to "Tai nạn",
-                            "👮" to "CSGT / Cam",
-                            "🌊" to "Ngập nước"
-                        ).forEach { (emoji, label) ->
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-                                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        onReportIncident(label, emoji)
-                                        showReportSheet = false
-                                    }
-                                    .padding(vertical = 12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(emoji, fontSize = 22.sp)
-                                Spacer(Modifier.height(4.dp))
-                                Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // ROUTE DETAILS & ALTERNATIVE ROUTES SHEET
         if (showRouteDetailsSheet && activeRoute != null) {
             Column(
@@ -1032,10 +838,7 @@ fun CockpitOverlay(
                         Box(
                             modifier = Modifier
                                 .background(if (activeSettingsTab == tab) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(10.dp))
-                                .clickable {
-                                    activeSettingsTab = tab
-                                    if (tab == SettingsTab.NAV) onRefreshOfflineRegions()
-                                }
+                                .clickable { activeSettingsTab = tab }
                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             Text(tab.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -1064,16 +867,6 @@ fun CockpitOverlay(
                                 options = listOf(0 to "+0", 3 to "+3", 5 to "+5"),
                                 selected = settings.speedWarningMargin
                             ) { onUpdateSettings(settings.copy(speedWarningMargin = it)) }
-
-                            OptionChipRow(
-                                title = "Loại xe (Thông tư 38/2024):",
-                                options = VehicleType.entries.map { it to it.label },
-                                selected = settings.vehicleType
-                            ) { onUpdateSettings(settings.copy(vehicleType = it)) }
-
-                            SettingsSwitchRow("⏰ Cảnh báo cấm theo giờ cao điểm", settings.peakHourRestrictions) {
-                                onUpdateSettings(settings.copy(peakHourRestrictions = !settings.peakHourRestrictions))
-                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1137,84 +930,6 @@ fun CockpitOverlay(
                             SettingsSwitchRow("🚦 Lớp bản đồ giao thông 3 màu", settings.showTrafficLayer) {
                                 onUpdateSettings(settings.copy(showTrafficLayer = !settings.showTrafficLayer))
                             }
-                            HorizontalDivider(color = Color(0xFF1E293B))
-                            Text("📴 Bản đồ Ngoại tuyến (Offline)", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            SettingsSwitchRow("📴 Chế độ Ngoại tuyến (dùng bản đồ đã lưu)", settings.offlineModeEnabled) {
-                                onUpdateSettings(settings.copy(offlineModeEnabled = !settings.offlineModeEnabled))
-                            }
-                            SettingsSwitchRow("💾 Tự động lưu cache tuyến đang đi", settings.autoCacheRouteTiles) {
-                                onUpdateSettings(settings.copy(autoCacheRouteTiles = !settings.autoCacheRouteTiles))
-                            }
-                            Button(
-                                onClick = onDownloadOfflineMap,
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0369A1))
-                            ) {
-                                Text("🗺️ Tải bản đồ quanh xe hiện tại (~25 km)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            if (offlineDownloadProgress in 1..99) {
-                                LinearProgressIndicator(
-                                    progress = { offlineDownloadProgress / 100f },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    color = Color(0xFF34D399)
-                                )
-                            }
-                            if (!offlineCacheStatus.isNullOrBlank()) {
-                                Text(offlineCacheStatus, color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Text("Tải nhanh vùng tỉnh/thành:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OfflineMapManager.presetRegions.forEach { reg ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(reg.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                                        Text(
-                                            "Tải xuống",
-                                            color = Color(0xFF38BDF8),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.clickable { onDownloadPresetOfflineRegion(reg) }.padding(4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            if (downloadedOfflineRegions.isNotEmpty()) {
-                                Text("Vùng đã lưu trên máy (${downloadedOfflineRegions.size}):", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    downloadedOfflineRegions.forEach { dr ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(Color(0xFF064E3B), RoundedCornerShape(10.dp))
-                                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(dr.name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                                Text(
-                                                    String.format("%.1f MB · %s", dr.completedSizeMb, if (dr.isComplete) "Sẵn sàng Offline" else "Chưa hoàn tất"),
-                                                    color = Color(0xFFA7F3D0),
-                                                    fontSize = 10.sp
-                                                )
-                                            }
-                                            Text(
-                                                "Xóa",
-                                                color = Color(0xFFFCA5A5),
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.clickable { onDeleteOfflineRegion(dr.id) }.padding(4.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
 
                         SettingsTab.AI_GPS -> {
@@ -1247,9 +962,6 @@ fun CockpitOverlay(
                         }
 
                         SettingsTab.AUTO_OTHER -> {
-                            SettingsSwitchRow("🫧 Bong bóng tốc độ nổi (đè lên Google Maps)", isFloatingBubbleActive) {
-                                onToggleFloatingBubble()
-                            }
                             SettingsSwitchRow("🚘 Cho phép kết nối Android Auto", settings.allowAndroidAuto) {
                                 onUpdateSettings(settings.copy(allowAndroidAuto = !settings.allowAndroidAuto))
                             }

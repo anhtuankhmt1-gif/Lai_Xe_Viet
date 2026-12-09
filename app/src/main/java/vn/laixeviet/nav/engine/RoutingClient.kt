@@ -19,19 +19,13 @@ data class SearchPlace(
     val subtitle: String = ""
 )
 
-data class LaneInfo(
-    val indications: List<String>,
-    val valid: Boolean
-)
-
 data class RouteStep(
     val instruction: String,
     val roadName: String,
     val distanceMeters: Int,
     val lat: Double,
     val lon: Double,
-    val speedLimitKmh: Int,
-    val lanes: List<LaneInfo> = emptyList()
+    val speedLimitKmh: Int
 )
 
 data class NavRoute(
@@ -339,19 +333,6 @@ object RoutingClient {
                             val dist = st.optDouble("distance", 0.0).roundToInt()
                             val dur = st.optDouble("duration", 1.0).coerceAtLeast(1.0)
                             val avgSpd = (dist / dur) * 3.6
-                            val parsedLanes = mutableListOf<LaneInfo>()
-                            val interArr = st.optJSONArray("intersections")
-                            if (interArr != null && interArr.length() > 0) {
-                                val lanesArr = interArr.getJSONObject(0).optJSONArray("lanes")
-                                if (lanesArr != null) {
-                                    for (li in 0 until lanesArr.length()) {
-                                        val laneObj = lanesArr.getJSONObject(li)
-                                        val indsArr = laneObj.optJSONArray("indications")
-                                        val inds = if (indsArr != null) List(indsArr.length()) { k -> indsArr.getString(k) } else emptyList()
-                                        parsedLanes.add(LaneInfo(inds, laneObj.optBoolean("valid", false)))
-                                    }
-                                }
-                            }
                             stepsList.add(
                                 RouteStep(
                                     instruction = translateManeuver(type, mod, road),
@@ -359,8 +340,7 @@ object RoutingClient {
                                     distanceMeters = dist,
                                     lat = loc.getDouble(1),
                                     lon = loc.getDouble(0),
-                                    speedLimitKmh = inferSpeedLimitKmh(road, avgSpd),
-                                    lanes = parsedLanes
+                                    speedLimitKmh = inferSpeedLimitKmh(road, avgSpd)
                                 )
                             )
                         }
@@ -411,33 +391,6 @@ object RoutingClient {
                 )
             )
         )
-    }
-
-    fun extractRouteTrafficSigns(route: NavRoute): List<SafetyPoint> {
-        val out = mutableListOf<SafetyPoint>()
-        var lastLimit = -1
-        route.steps.forEachIndexed { idx, st ->
-            if (st.speedLimitKmh != lastLimit || idx == 0 || (st.distanceMeters >= 1500 && idx % 2 == 0)) {
-                lastLimit = st.speedLimitKmh
-                val title = if (st.speedLimitKmh <= 50) {
-                    "🚸 Biển khu dân cư / Giới hạn ${st.speedLimitKmh} km/h (${st.roadName})"
-                } else {
-                    "🛑 Biển giới hạn tốc độ ${st.speedLimitKmh} km/h (${st.roadName})"
-                }
-                out.add(
-                    SafetyPoint(
-                        id = "route_sign_${route.destinationName.hashCode()}_$idx",
-                        title = title,
-                        lat = st.lat,
-                        lon = st.lon,
-                        kmMarker = 0.0,
-                        speedLimitKmh = st.speedLimitKmh,
-                        category = SafetyCategory.BIEN_BAO
-                    )
-                )
-            }
-        }
-        return out
     }
 
     suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {
