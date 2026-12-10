@@ -690,7 +690,7 @@ private fun CockpitRightControls(
 private fun CockpitBottomArea(
     state: CockpitUiState,
     cb: CockpitCallbacks,
-    activeRoute: RouteResult?,
+    activeRoute: NavRoute?,
     onOpenAiSheet: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
     onOpenRouteDetails: () -> Unit,
@@ -1146,9 +1146,9 @@ private fun IncidentReportSheet(
 
 @Composable
 private fun RouteDetailsSheet(
-    routes: List<RouteResult>,
+    routes: List<NavRoute>,
     selectedRouteIndex: Int,
-    activeRoute: RouteResult,
+    activeRoute: NavRoute,
     onSelectRouteIndex: (Int) -> Unit,
     onStartNavigationMode: () -> Unit,
     onClose: () -> Unit,
