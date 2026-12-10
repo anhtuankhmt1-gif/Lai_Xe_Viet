@@ -48,6 +48,11 @@ object VietnamSafetyCatalog {
         SafetyPoint("bb_nt_kdc", "🚸 Biển khu dân cư cửa ngõ Nha Trang (50 km/h)", 12.2220, 109.1650, 0.0, 50, SafetyCategory.BIEN_BAO),
         SafetyPoint("bb_hn_kdc", "🚸 Biển khu dân cư Giải Phóng – Hà Nội (50 km/h)", 20.9750, 105.8410, 0.0, 50, SafetyCategory.BIEN_BAO),
         SafetyPoint("bb_hcm_kdc", "🚸 Biển khu dân cư Mai Chí Thọ – TP.HCM (60 km/h)", 10.7820, 106.7420, 0.0, 60, SafetyCategory.BIEN_BAO),
-        SafetyPoint("bb_dn_cv", "⚠️ Biển cấm vượt Cầu Thuận Phước – Đà Nẵng", 16.0950, 108.2210, 0.0, 50, SafetyCategory.BIEN_BAO)
+        SafetyPoint("bb_dn_cv", "⚠️ Biển cấm vượt Cầu Thuận Phước – Đà Nẵng", 16.0950, 108.2210, 0.0, 50, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_cl_dist", "📏 Đoạn đường đo khoảng cách 35m–100m (Cao tốc Cam Lâm)", 11.8050, 109.0710, 25.0, 90, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_pr_out", "🛣️ Hết khu dân cư P. Bảo An (QL1A)", 11.6220, 108.9880, 25.0, 80, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_lt_dist", "📏 Đoạn đường đo khoảng cách an toàn (Long Thành – Dầu Giây)", 10.7890, 106.8720, 98.0, 120, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_pv_dist", "📏 Đoạn đường đo khoảng cách an toàn (Pháp Vân – Cầu Giẽ)", 20.9080, 105.8590, 0.0, 100, SafetyCategory.BIEN_BAO),
+        SafetyPoint("bb_dl_cv", "⚠️ Đoạn đường cấm vượt Đèo Du Long (QL1A)", 11.7120, 109.0290, 22.0, 60, SafetyCategory.BIEN_BAO)
     )
 }

@@ -26,65 +26,86 @@ data class ReleaseInfo(
 )
 
 object OtaUpdateManager {
-    private const val LATEST_RELEASE_API =
+    private val RELEASE_API_ENDPOINTS = listOf(
+        "https://api.github.com/repos/anhtuankhmt1-gif/Lai_Xe_Viet/releases/latest",
         "https://api.github.com/repos/anhtuankhmt1-gif/L-i-xe-vi-t/releases/latest"
+    )
+
+    private fun parseSemver(version: String): Triple<Int, Int, Int> {
+        val clean = version.trim().removePrefix("v").removePrefix("V")
+        val parts = clean.split(".")
+        return Triple(
+            parts.getOrNull(0)?.toIntOrNull() ?: 0,
+            parts.getOrNull(1)?.toIntOrNull() ?: 0,
+            parts.getOrNull(2)?.toIntOrNull() ?: 0
+        )
+    }
+
+    private fun isRemoteNewer(remote: Triple<Int, Int, Int>, local: Triple<Int, Int, Int>): Boolean {
+        if (remote.first != local.first) return remote.first > local.first
+        if (remote.second != local.second) return remote.second > local.second
+        return remote.third > local.third
+    }
 
     suspend fun checkLatestRelease(): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
         runCatching {
-            val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "LaiXeVietNav/${BuildConfig.VERSION_NAME}")
-                connectTimeout = 8000
-                readTimeout = 8000
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw IllegalStateException("Chưa có bản phát hành (HTTP $code). Hãy push code lên GitHub.")
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val json = JSONObject(body)
-            val tag = json.optString("tag_name", "v1.2.0")
-            val name = json.optString("name", tag)
-            val rawChangelog = json.optString("body", "Cải thiện hiệu năng và dữ liệu giao thông.")
-            val changelog = rawChangelog
-                .replace(Regex("vietmap\\s*live", RegexOption.IGNORE_CASE), "Lái Xe Việt")
-                .replace(Regex("vietmap", RegexOption.IGNORE_CASE), "Lái Xe Việt")
-            val published = json.optString("published_at", "").take(10)
+            var lastCode = 0
+            var bestRelease: ReleaseInfo? = null
+            val localSemver = parseSemver(BuildConfig.VERSION_NAME)
 
-            val assets = json.optJSONArray("assets")
-            var apkUrl = ""
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val a = assets.getJSONObject(i)
-                    val aName = a.optString("name", "")
-                    if (aName.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = a.optString("browser_download_url", "")
-                        break
+            for (endpoint in RELEASE_API_ENDPOINTS) {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "LaiXeVietNav/${BuildConfig.VERSION_NAME}")
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                }
+                val code = conn.responseCode
+                lastCode = code
+                if (code !in 200..299) continue
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val tag = json.optString("tag_name", "v1.0.0")
+                val name = json.optString("name", tag)
+                val rawChangelog = json.optString("body", "Cải thiện hiệu năng và dữ liệu giao thông.")
+                val changelog = rawChangelog
+                    .replace(Regex("vietmap\\s*live", RegexOption.IGNORE_CASE), "Lái Xe Việt")
+                    .replace(Regex("vietmap", RegexOption.IGNORE_CASE), "Lái Xe Việt")
+                val published = json.optString("published_at", "").take(10)
+
+                val assets = json.optJSONArray("assets")
+                var apkUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        val aName = a.optString("name", "")
+                        if (aName.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = a.optString("browser_download_url", "")
+                            break
+                        }
                     }
                 }
-            }
-            if (apkUrl.isBlank()) {
-                throw IllegalStateException("Bản phát hành $tag chưa đính kèm tệp .apk.")
+                if (apkUrl.isBlank()) continue
+
+                val remoteSemver = parseSemver(tag)
+                val remoteCode = remoteSemver.first * 1000 + remoteSemver.second * 100 + remoteSemver.third
+                val hasUpdate = isRemoteNewer(remoteSemver, localSemver) || remoteCode > BuildConfig.VERSION_CODE
+                val info = ReleaseInfo(
+                    tagName = tag,
+                    title = name,
+                    changelog = changelog.trim(),
+                    publishedAt = published,
+                    downloadUrl = apkUrl,
+                    remoteVersionCode = remoteCode,
+                    hasUpdate = hasUpdate
+                )
+                if (bestRelease == null || isRemoteNewer(remoteSemver, parseSemver(bestRelease.tagName))) {
+                    bestRelease = info
+                }
             }
 
-            val cleanTag = tag.removePrefix("v")
-            val parts = cleanTag.split(".")
-            val major = parts.getOrNull(0)?.toIntOrNull() ?: 1
-            val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
-            val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
-            val remoteCode = major * 1000 + minor * 100 + patch
-            val hasUpdate = remoteCode > BuildConfig.VERSION_CODE
-
-            ReleaseInfo(
-                tagName = tag,
-                title = name,
-                changelog = changelog.trim(),
-                publishedAt = published,
-                downloadUrl = apkUrl,
-                remoteVersionCode = remoteCode,
-                hasUpdate = hasUpdate
-            )
+            bestRelease ?: throw IllegalStateException("Chưa tìm thấy bản phát hành có tệp .apk trên GitHub (HTTP $lastCode).")
         }
     }
 

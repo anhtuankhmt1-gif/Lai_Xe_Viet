@@ -92,6 +92,12 @@ object RoutingClient {
         else -> 14.8
     }
 
+    fun smartTiltForSpeed(speedKmh: Int): Double = when {
+        speedKmh <= 20 -> 48.0
+        speedKmh <= 60 -> 60.0
+        else -> 68.0
+    }
+
     fun safeFollowingDistanceMeters(speedKmh: Int): Int = when {
         speedKmh <= 60 -> 35
         speedKmh <= 80 -> 55
@@ -484,17 +490,43 @@ object RoutingClient {
         val out = mutableListOf<SafetyPoint>()
         var lastLimit = route.steps.firstOrNull()?.speedLimitKmh ?: 50
         route.steps.forEachIndexed { idx, st ->
+            val rn = st.roadName.lowercase()
             if (idx > 0 && st.speedLimitKmh != lastLimit) {
-                lastLimit = st.speedLimitKmh
-                val title = if (st.speedLimitKmh <= 50) {
-                    "🚸 Khu dân cư / Giới hạn ${st.speedLimitKmh} km/h"
-                } else {
-                    "🛑 Giới hạn tốc độ ${st.speedLimitKmh} km/h"
+                val title = when {
+                    st.speedLimitKmh <= 60 && lastLimit > 60 -> "🏘️ Sắp vào khu dân cư (${st.speedLimitKmh} km/h)"
+                    st.speedLimitKmh >= 70 && lastLimit <= 60 -> "🛣️ Hết khu dân cư (${st.speedLimitKmh} km/h)"
+                    else -> "🛑 Giới hạn tốc độ ${st.speedLimitKmh} km/h"
                 }
+                lastLimit = st.speedLimitKmh
                 out.add(
                     SafetyPoint(
                         id = "route_sign_${route.destinationName.hashCode()}_$idx",
                         title = title,
+                        lat = st.lat,
+                        lon = st.lon,
+                        bearingDeg = 0.0,
+                        speedLimitKmh = st.speedLimitKmh,
+                        category = SafetyCategory.BIEN_BAO
+                    )
+                )
+            }
+            if (st.speedLimitKmh >= 80 && idx % 4 == 1) {
+                out.add(
+                    SafetyPoint(
+                        id = "route_dist_${route.destinationName.hashCode()}_$idx",
+                        title = "📏 Đoạn đường đo khoảng cách an toàn (${safeFollowingDistanceMeters(st.speedLimitKmh)}m)",
+                        lat = st.lat,
+                        lon = st.lon,
+                        bearingDeg = 0.0,
+                        speedLimitKmh = st.speedLimitKmh,
+                        category = SafetyCategory.BIEN_BAO
+                    )
+                )
+            } else if ("cầu" in rn || "đèo" in rn || "hầm" in rn) {
+                out.add(
+                    SafetyPoint(
+                        id = "route_nopass_${route.destinationName.hashCode()}_$idx",
+                        title = "⚠️ Đoạn đường cấm vượt (${st.roadName})",
                         lat = st.lat,
                         lon = st.lon,
                         bearingDeg = 0.0,

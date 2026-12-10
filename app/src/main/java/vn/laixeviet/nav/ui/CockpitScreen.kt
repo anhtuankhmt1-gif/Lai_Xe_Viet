@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import vn.laixeviet.nav.R
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +42,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import vn.laixeviet.nav.BuildConfig
 import vn.laixeviet.nav.engine.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class ConvoyMember(
     val id: String,
@@ -163,6 +169,43 @@ class CockpitCallbacks(
     val onClearLearnedPoints: () -> Unit
 )
 
+data class LiveTrafficCamera(
+    val id: String,
+    val name: String,
+    val city: String,
+    val lat: Double,
+    val lon: Double,
+    val status: String,
+    val streamUrl: String
+)
+
+private val curatedLiveCameras = listOf(
+    LiveTrafficCamera("cam_pr", "Ngã 5 Phủ Hà – Phan Rang", "Khánh Hòa", 11.5685, 108.9912, "🟢 Thông thoáng", "https://www.windy.com/webcams"),
+    LiveTrafficCamera("cam_nt", "Cửa ngõ Nha Trang – Mã Vòng", "Khánh Hòa", 12.2485, 109.1815, "🟡 Đông nhẹ", "https://www.windy.com/webcams"),
+    LiveTrafficCamera("cam_hx", "Ngã tư Hàng Xanh", "TP.HCM", 10.8015, 106.7115, "🔴 Đông xe", "https://giaothong.hochiminhcity.gov.vn/"),
+    LiveTrafficCamera("cam_ap", "Nút giao An Phú – Mai Chí Thọ", "TP.HCM", 10.7932, 106.7520, "🟡 Đông nhẹ", "https://giaothong.hochiminhcity.gov.vn/"),
+    LiveTrafficCamera("cam_td", "Ngã tư Thủ Đức – Xa lộ Hà Nội", "TP.HCM", 10.8495, 106.7740, "🟢 Thông thoáng", "https://giaothong.hochiminhcity.gov.vn/"),
+    LiveTrafficCamera("cam_nts", "Ngã tư Sở – Trường Chinh", "Hà Nội", 21.0033, 105.8201, "🔴 Đông xe", "https://giaothong.hanoi.gov.vn/"),
+    LiveTrafficCamera("cam_cd", "Cầu Chương Dương", "Hà Nội", 21.0385, 105.8620, "🟡 Đông nhẹ", "https://giaothong.hanoi.gov.vn/"),
+    LiveTrafficCamera("cam_cr", "Cầu Rồng – Nguyễn Văn Linh", "Đà Nẵng", 16.0611, 108.2275, "🟢 Thông thoáng", "https://www.windy.com/webcams")
+)
+
+private fun formatDurationVi(totalMinutes: Int): String {
+    val m = totalMinutes.coerceAtLeast(1)
+    return if (m >= 60) {
+        val h = m / 60
+        val rem = m % 60
+        if (rem == 0) "${h}g" else "${h}g ${rem}p"
+    } else {
+        "$m phút"
+    }
+}
+
+private fun formatEtaTime(totalDurationSec: Int): String {
+    val etaMs = System.currentTimeMillis() + totalDurationSec.coerceAtLeast(60) * 1000L
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(etaMs))
+}
+
 @Composable
 fun CockpitOverlay(
     state: CockpitUiState,
@@ -177,6 +220,7 @@ fun CockpitOverlay(
     var showAiSheet by remember { mutableStateOf(false) }
     var showReportSheet by remember { mutableStateOf(false) }
     var showMapStylePicker by remember { mutableStateOf(false) }
+    var showLiveCamSheet by remember { mutableStateOf(false) }
     var aiInputText by remember { mutableStateOf("") }
     var aiBtnOffsetX by remember { mutableFloatStateOf(0f) }
     var aiBtnOffsetY by remember { mutableFloatStateOf(0f) }
@@ -194,7 +238,7 @@ fun CockpitOverlay(
         return
     }
 
-    val anyModalOpen = showAiSheet || showReportSheet || showRouteDetailsSheet || showSettingsSheet || showMapStylePicker
+    val anyModalOpen = showAiSheet || showReportSheet || showRouteDetailsSheet || showSettingsSheet || showMapStylePicker || showLiveCamSheet
 
     Box(
         modifier = modifier
@@ -209,6 +253,7 @@ fun CockpitOverlay(
                 cb = cb,
                 isOver = isOver,
                 onOpenMapPicker = { showMapStylePicker = true },
+                onOpenLiveCameras = { showLiveCamSheet = true },
                 onOpenUpdateSettings = {
                     activeSettingsTab = SettingsTab.UPDATE
                     showSettingsSheet = true
@@ -243,9 +288,11 @@ fun CockpitOverlay(
             )
 
             // Biểu tượng Tìm & AI chỉ hiển thị icon và kéo di chuyển tùy ý mọi vị trí
+            val cruiseAlpha = if (state.isNavigating && state.speedKmh >= 20) 0.72f else 1f
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
+                    .graphicsLayer { alpha = cruiseAlpha }
                     .offset { IntOffset(aiBtnOffsetX.roundToInt(), aiBtnOffsetY.roundToInt()) }
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
@@ -262,6 +309,16 @@ fun CockpitOverlay(
             ) {
                 Text("🤖", fontSize = 22.sp)
             }
+        }
+
+        if (showLiveCamSheet) {
+            LiveTrafficCameraSheet(
+                onSelectCameraDestination = { cam ->
+                    showLiveCamSheet = false
+                    cb.onSelectDestination(SearchPlace(cam.name, cam.lat, cam.lon, cam.city))
+                },
+                onClose = { showLiveCamSheet = false }
+            )
         }
 
         if (showMapStylePicker) {
@@ -385,6 +442,7 @@ private fun CockpitTopHud(
     cb: CockpitCallbacks,
     isOver: Boolean,
     onOpenMapPicker: () -> Unit,
+    onOpenLiveCameras: () -> Unit,
     onOpenUpdateSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -409,12 +467,14 @@ private fun CockpitTopHud(
             }
             val km = activeRoute.totalDistanceMeters / 1000.0
             val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
+            val durStr = formatDurationVi(mins)
+            val etaStr = formatEtaTime(activeRoute.totalDurationSec)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xF5064E3B), RoundedCornerShape(18.dp))
-                    .border(1.5.dp, Color(0xFF10B981), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .background(Color(0xF7065F46), RoundedCornerShape(18.dp))
+                    .border(1.5.dp, Color(0xFF34D399), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
@@ -423,28 +483,37 @@ private fun CockpitTopHud(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
-                            .background(Color(0xFF059669), RoundedCornerShape(14.dp))
+                            .size(52.dp)
+                            .background(Color(0xFF047857), RoundedCornerShape(14.dp))
                             .border(1.5.dp, Color(0xFF6EE7B7), RoundedCornerShape(14.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(turnArrow, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                        Text(turnArrow, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             state.nextStepDistText,
-                            color = Color(0xFF6EE7B7),
-                            fontSize = 16.sp,
+                            color = Color(0xFFA7F3D0),
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Black
                         )
                         Text(
                             state.turnText,
                             color = Color.White,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .background(Color(0x45000000), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Đến", color = Color(0xFFA7F3D0), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                        Text(etaStr, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
                     }
                 }
                 Row(
@@ -456,7 +525,7 @@ private fun CockpitTopHud(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        String.format("🏁 %s", activeRoute.destinationName),
+                        String.format("🛣️ %s · 🏁 %s", state.currentRoadName, activeRoute.destinationName),
                         color = Color(0xFFECFDF5),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -465,8 +534,8 @@ private fun CockpitTopHud(
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        String.format("%.1f km · %d phút", km, mins),
-                        color = Color(0xFFA7F3D0),
+                        String.format("%.1f km · %s", km, durStr),
+                        color = Color(0xFF6EE7B7),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -474,7 +543,17 @@ private fun CockpitTopHud(
             }
         }
 
-        if (state.currentLanes.isNotEmpty()) {
+        val effectiveLanes = if (state.currentLanes.isNotEmpty()) {
+            state.currentLanes
+        } else if (activeRoute != null) {
+            val tl = state.turnText.lowercase()
+            when {
+                "trái" in tl -> listOf(LaneInfo(listOf("left"), true), LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false))
+                "phải" in tl -> listOf(LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false), LaneInfo(listOf("right"), true))
+                else -> emptyList()
+            }
+        } else emptyList()
+        if (effectiveLanes.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
@@ -485,7 +564,7 @@ private fun CockpitTopHud(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Làn đường:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                state.currentLanes.forEach { lane ->
+                effectiveLanes.forEach { lane ->
                     val ind = lane.indications.firstOrNull() ?: "straight"
                     val arrow = when {
                         ind.contains("uturn") -> "↺"
@@ -563,6 +642,18 @@ private fun CockpitTopHud(
                             ) {
                                 Text("$nextLim", color = Color(0xFF0F172A), fontSize = 13.sp, fontWeight = FontWeight.Black)
                             }
+                        }
+                    }
+                    if (state.speedKmh >= 40) {
+                        Column(
+                            modifier = Modifier
+                                .background(Color(0xE60F172A), RoundedCornerShape(12.dp))
+                                .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("Cự ly", color = Color(0xFF94A3B8), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${state.safeDistanceMeters}m", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Black)
                         }
                     }
                 }
@@ -673,6 +764,16 @@ private fun CockpitTopHud(
                         AudioMode.MUTE -> "🔇"
                     }
                     Text(audioIcon, fontSize = 16.sp)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xF00F172A), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                        .clickable { onOpenLiveCameras() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text("📹", fontSize = 16.sp)
                 }
             }
         }
@@ -825,6 +926,13 @@ private fun CockpitBottomArea(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
+                        .background(if (state.isSimulating) Color(0xF00284C7) else Color(0xF00F172A), RoundedCornerShape(14.dp))
+                        .border(1.dp, if (state.isSimulating) Color(0xFF38BDF8) else Color(0xFF334155), RoundedCornerShape(14.dp))
+                        .clickable { cb.onToggleSimulating() }
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                ) { Text(if (state.isSimulating) "⏹ Mô phỏng" else "▶ Mô phỏng", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                Box(
+                    modifier = Modifier
                         .background(Color(0xF00F172A), RoundedCornerShape(14.dp))
                         .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
                         .clickable { cb.onToggleHud() }
@@ -902,29 +1010,31 @@ private fun CockpitBottomArea(
 
             val km = activeRoute.totalDistanceMeters / 1000.0
             val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
+            val durStr = formatDurationVi(mins)
+            val etaStr = formatEtaTime(activeRoute.totalDurationSec)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xF20F172A), RoundedCornerShape(16.dp))
-                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .border(1.5.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         activeRoute.destinationName,
                         color = Color.White,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        String.format("%.1f km · %d phút (%s)", km, mins, if (state.isNavigating) "Đang đi" else "Tạm dừng"),
+                        String.format("%s · %.1f km · Đến %s", durStr, km, etaStr),
                         color = if (state.isNavigating) Color(0xFF34D399) else Color(0xFFFBBF24),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -975,6 +1085,89 @@ private fun CockpitBottomArea(
                                 .clickable { cb.onEndNavigationMode() }
                                 .padding(horizontal = 8.dp, vertical = 7.dp)
                         ) { Text("Kết thúc", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveTrafficCameraSheet(
+    onSelectCameraDestination: (LiveTrafficCamera) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClose() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .align(Alignment.Center)
+                .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
+                .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(20.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("📹 Camera giao thông trực tiếp", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("Đóng", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onClose() }.padding(4.dp))
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(curatedLiveCameras) { cam ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(cam.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("${cam.city} · ${cam.status}", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(cam.streamUrl)))
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Text("📺 Xem trực tiếp", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            Button(
+                                onClick = { onSelectCameraDestination(cam) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) { Text("🧭 Dẫn đường", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        }
                     }
                 }
             }

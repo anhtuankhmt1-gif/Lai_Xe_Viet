@@ -58,6 +58,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.LineLayer
@@ -342,11 +343,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val res = OtaUpdateManager.checkLatestRelease()
                     res.onSuccess { info ->
                         latestRelease = info
-                        updateStatusText = if (info.hasUpdate) {
-                            "Đã tìm thấy bản mới ${info.tagName} (${info.publishedAt})!"
+                        if (info.hasUpdate) {
+                            updateStatusText = "Đã tìm thấy bản mới ${info.tagName} (${info.publishedAt})!"
+                            if (silent) {
+                                aiReplyBanner = "🆕 Có bản mới ${info.tagName}! Mở ☰ → Cập nhật để tải."
+                            }
                         } else if (!silent) {
-                            "Bạn đang dùng phiên bản mới nhất (${info.tagName})."
-                        } else null
+                            updateStatusText = "Bạn đang dùng phiên bản mới nhất (${info.tagName})."
+                        } else {
+                            updateStatusText = null
+                        }
                     }.onFailure { err ->
                         if (!silent) updateStatusText = err.localizedMessage ?: "Không kiểm tra được cập nhật."
                     }
@@ -431,7 +437,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             .target(forwardLookTarget(carLat, carLon, camBearing, targetZ, settings.is3dPerspective))
                             .bearing(camBearing)
                             .zoom(targetZ)
-                            .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
+                            .tilt(if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0)
                             .build()
                     ),
                     420
@@ -1001,7 +1007,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             CameraPosition.Builder()
                                 .target(forwardLookTarget(lat, lon, camBearing, mapZoomLevel, settings.is3dPerspective))
                                 .bearing(camBearing)
-                                .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
+                                .tilt(if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0)
                                 .zoom(mapZoomLevel)
                                 .build()
                         )
@@ -1168,6 +1174,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun setupMapLayers(style: Style) {
+                runCatching {
+                    if (style.getSource("openmaptiles") != null && style.getLayer("laixeviet-3d-buildings") == null) {
+                        val bld = FillExtrusionLayer("laixeviet-3d-buildings", "openmaptiles").apply {
+                            sourceLayer = "building"
+                            minZoom = 14.5f
+                            setProperties(
+                                PropertyFactory.fillExtrusionColor("#CBD5E1"),
+                                PropertyFactory.fillExtrusionOpacity(0.75f),
+                                PropertyFactory.fillExtrusionHeight(Expression.coalesce(Expression.get("render_height"), Expression.literal(12.0))),
+                                PropertyFactory.fillExtrusionBase(Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0.0)))
+                            )
+                        }
+                        style.addLayer(bld)
+                    }
+                }
                 for (layer in style.layers) {
                     if (layer is SymbolLayer) {
                         layer.setProperties(
@@ -1282,7 +1303,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (appliedStyleMode != settings.mapStyleMode) {
                     appliedStyleMode = settings.mapStyleMode
                     val builder = when (settings.mapStyleMode) {
-                        MapStyleMode.LIGHT_3D -> Style.Builder().fromJson(googleRoadStyleJson)
+                        MapStyleMode.LIGHT_3D -> Style.Builder().fromUri(openFreeMap3DStyle)
                         MapStyleMode.DARK_NIGHT -> Style.Builder().fromUri(darkNightStyleUrl)
                         MapStyleMode.SATELLITE -> Style.Builder().fromJson(satelliteStyleJson)
                     }
@@ -1298,7 +1319,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 map.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         CameraPosition.Builder(cam)
-                            .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
+                            .tilt(if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0)
                             .build()
                     )
                 )
@@ -1348,7 +1369,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     pinnedLocation = point.latitude to point.longitude
                                     true
                                 }
-                                map.setStyle(Style.Builder().fromJson(googleRoadStyleJson)) { style ->
+                                map.setStyle(Style.Builder().fromUri(openFreeMap3DStyle)) { style ->
                                     setupMapLayers(style)
                                 }
                                 map.cameraPosition = CameraPosition.Builder()
@@ -1553,7 +1574,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     CameraPosition.Builder()
                                         .target(forwardLookTarget(carLat, carLon, targetBearing, mapZoomLevel, settings.is3dPerspective))
                                         .bearing(targetBearing)
-                                        .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
+                                        .tilt(if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0)
                                         .zoom(mapZoomLevel)
                                         .build()
                                 ),
@@ -1738,6 +1759,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             SafetyCategory.CAMERA_DEN_DO -> "Phía trước có đèn xanh đỏ"
             SafetyCategory.CAMERA_GIAO_THONG -> "Phía trước có camera giao thông"
             SafetyCategory.BIEN_BAO -> when {
+                "đo khoảng cách" in t -> "Sắp đến đoạn đường đo khoảng cách an toàn, giữ cự ly theo quy định"
                 "hết" in t && "dân cư" in t -> "Sắp hết khu dân cư"
                 "dân cư" in t -> "Sắp vào khu dân cư"
                 "đường cấm" in t || "cấm ô tô" in t -> "Phía trước có đường cấm"
