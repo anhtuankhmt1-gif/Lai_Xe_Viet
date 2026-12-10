@@ -74,19 +74,44 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val defaultLat = 11.5964
     private val defaultLon = 108.9736
     private val openFreeMap3DStyle = "https://tiles.openfreemap.org/styles/liberty"
+    private val googleRoadStyleJson = """
+        {
+          "version": 8,
+          "sources": {
+            "google-roads": {
+              "type": "raster",
+              "tiles": [
+                "https://mt0.google.com/vt/lyrs=m,traffic&hl=vi&x={x}&y={y}&z={z}",
+                "https://mt1.google.com/vt/lyrs=m,traffic&hl=vi&x={x}&y={y}&z={z}",
+                "https://mt2.google.com/vt/lyrs=m,traffic&hl=vi&x={x}&y={y}&z={z}",
+                "https://mt3.google.com/vt/lyrs=m,traffic&hl=vi&x={x}&y={y}&z={z}"
+              ],
+              "tileSize": 256
+            }
+          },
+          "layers": [
+            {"id": "google-roads-layer", "type": "raster", "source": "google-roads", "minzoom": 0, "maxzoom": 20}
+          ]
+        }
+    """.trimIndent()
     private val darkNightStyleUrl = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
     private val satelliteStyleJson = """
         {
           "version": 8,
           "sources": {
-            "esri-sat": {
+            "google-sat": {
               "type": "raster",
-              "tiles": ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+              "tiles": [
+                "https://mt0.google.com/vt/lyrs=y&hl=vi&x={x}&y={y}&z={z}",
+                "https://mt1.google.com/vt/lyrs=y&hl=vi&x={x}&y={y}&z={z}",
+                "https://mt2.google.com/vt/lyrs=y&hl=vi&x={x}&y={y}&z={z}",
+                "https://mt3.google.com/vt/lyrs=y&hl=vi&x={x}&y={y}&z={z}"
+              ],
               "tileSize": 256
             }
           },
           "layers": [
-            {"id": "esri-sat-tiles", "type": "raster", "source": "esri-sat", "minzoom": 0, "maxzoom": 19}
+            {"id": "google-sat-tiles", "type": "raster", "source": "google-sat", "minzoom": 0, "maxzoom": 20}
           ]
         }
     """.trimIndent()
@@ -261,6 +286,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var aiReplyBanner by remember { mutableStateOf<String?>(null) }
             var routes by remember { mutableStateOf<List<NavRoute>>(emptyList()) }
             var selectedRouteIndex by remember { mutableIntStateOf(0) }
+            var currentStepIndex by remember { mutableIntStateOf(0) }
             var learnedPoints by remember { mutableStateOf(LearnedSafetyStore.loadAll(this@MainActivity)) }
             var safetyPoints by remember { mutableStateOf((baseSafetyPoints + learnedPoints).distinctBy { it.id }) }
             var searchResults by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
@@ -356,8 +382,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun forwardLookTarget(lat: Double, lon: Double, bearingDeg: Double, zoom: Double, is3d: Boolean): LatLng {
-                val baseMeters = if (is3d) 360.0 else 230.0
-                val distMeters = (baseMeters * Math.pow(2.0, 16.0 - zoom)).coerceIn(30.0, 2600.0)
+                val baseMeters = if (is3d) 420.0 else 280.0
+                val distMeters = (baseMeters * Math.pow(2.0, 16.2 - zoom)).coerceIn(28.0, 2400.0)
                 val rad = Math.toRadians(bearingDeg)
                 val dLat = (distMeters * Math.cos(rad)) / 111320.0
                 val dLon = (distMeters * Math.sin(rad)) / (111320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.2))
@@ -380,12 +406,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun enterNavigationState() {
                 isNavigating = true
                 isFollowGps = true
+                isNorthUp = false
+                manualZoomUntilMs = 0L
                 val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                 mapZoomLevel = targetZ
+                val camBearing = carBearing
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder().target(forwardLookTarget(carLat, carLon, carBearing, targetZ, settings.is3dPerspective)).bearing(carBearing).zoom(targetZ).tilt(if (settings.is3dPerspective) 60.0 else 0.0).build()
-                    )
+                        CameraPosition.Builder()
+                            .target(forwardLookTarget(carLat, carLon, camBearing, targetZ, settings.is3dPerspective))
+                            .bearing(camBearing)
+                            .zoom(targetZ)
+                            .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
+                            .build()
+                    ),
+                    420
                 )
             }
 
@@ -611,9 +646,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            val currentStep = remember(smoothLat, smoothLon, activeRoute) {
-                activeRoute?.steps?.minByOrNull { RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
+            LaunchedEffect(activeRoute, selectedRouteIndex) {
+                val steps = activeRoute?.steps.orEmpty()
+                currentStepIndex = if (steps.size > 1) 1 else 0
             }
+            LaunchedEffect(smoothLat, smoothLon, activeRoute) {
+                val steps = activeRoute?.steps.orEmpty()
+                if (steps.isEmpty()) return@LaunchedEffect
+                var idx = currentStepIndex.coerceIn(0, steps.lastIndex)
+                while (idx < steps.lastIndex) {
+                    val d = RoutingClient.haversineMeters(smoothLat, smoothLon, steps[idx].lat, steps[idx].lon)
+                    if (d <= 35.0) {
+                        idx++
+                    } else {
+                        break
+                    }
+                }
+                if (idx != currentStepIndex) currentStepIndex = idx
+            }
+            val currentStep = activeRoute?.steps?.getOrNull(currentStepIndex.coerceIn(0, (activeRoute?.steps?.lastIndex ?: 0).coerceAtLeast(0)))
             val currentRoadName = currentStep?.roadName ?: "Đường bộ Việt Nam"
 
             val currentLanes = currentStep?.lanes.orEmpty()
@@ -812,7 +863,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             CameraPosition.Builder()
                                 .target(forwardLookTarget(lat, lon, camBearing, mapZoomLevel, settings.is3dPerspective))
                                 .bearing(camBearing)
-                                .tilt(if (settings.is3dPerspective) 60.0 else 0.0)
+                                .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
                                 .zoom(mapZoomLevel)
                                 .build()
                         )
@@ -844,9 +895,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             LaunchedEffect(isSimulating, selectedRouteIndex) {
                 if (!isSimulating) return@LaunchedEffect
-                isNavigating = true
-                isFollowGps = true
                 if (routes.isEmpty()) {
+                    aiReplyBanner = "⏳ Đang tạo tuyến giả lập..."
                     val fetched = RoutingClient.fetchRoadRoutes(
                         carLat, carLon, 11.9980, 109.2150, "Cam Ranh (Giả lập)",
                         avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
@@ -855,10 +905,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         routes = fetched
                         selectedRouteIndex = 0
                         simIndex = 0
+                        currentStepIndex = 1
                     }
                 }
                 val pts = routes.getOrNull(selectedRouteIndex)?.coordinates ?: return@LaunchedEffect
                 if (pts.size < 2) return@LaunchedEffect
+                if (simIndex == 0 && pts.size >= 2) {
+                    carLat = pts[0].first
+                    carLon = pts[0].second
+                    carBearing = RoutingClient.bearingBetween(pts[0].first, pts[0].second, pts[1].first, pts[1].second)
+                }
+                speedKmh = simSpeedKmh
+                enterNavigationState()
 
                 var segOffsetMeters = 0.0
                 while (isSimulating) {
@@ -894,7 +952,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     carBearing = (carBearing + diff * 0.14 + 360.0) % 360.0
                     carLat = curLat
                     carLon = curLon
-                    speedKmh = simSpeedKmh + settings.gpsSpeedOffsetKmh
+                    speedKmh = simSpeedKmh
 
                     val now = System.currentTimeMillis()
                     if (speedKmh > speedLimit + settings.speedWarningMargin && now - lastSpeedWarnMs > 8000L) {
@@ -1105,7 +1163,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (appliedStyleMode != settings.mapStyleMode) {
                     appliedStyleMode = settings.mapStyleMode
                     val builder = when (settings.mapStyleMode) {
-                        MapStyleMode.LIGHT_3D -> Style.Builder().fromUri(openFreeMap3DStyle)
+                        MapStyleMode.LIGHT_3D -> Style.Builder().fromJson(googleRoadStyleJson)
                         MapStyleMode.DARK_NIGHT -> Style.Builder().fromUri(darkNightStyleUrl)
                         MapStyleMode.SATELLITE -> Style.Builder().fromJson(satelliteStyleJson)
                     }
@@ -1121,16 +1179,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 map.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         CameraPosition.Builder(cam)
-                            .tilt(if (settings.is3dPerspective) 60.0 else 0.0)
+                            .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
                             .build()
                     )
                 )
             }
 
-            val turnText = currentStep?.instruction ?: "Nhấn giữ bản đồ để ghim hoặc bấm 🎙️"
+            val turnText = currentStep?.instruction ?: "Đi thẳng theo tuyến đường"
             val stepDistText = if (currentStep != null) {
                 val d = RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
-                if (d >= 1000) String.format("Còn %.1f km · Giới hạn %d km/h", d / 1000.0, speedLimit) else "Còn $d m · Giới hạn $speedLimit km/h"
+                if (d >= 1000) String.format("Còn %.1f km", d / 1000.0) else "Còn $d m"
             } else if (isFollowGps) "Đang bám vị trí GPS" else "Đang xem bản đồ tự do"
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -1171,7 +1229,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     pinnedLocation = point.latitude to point.longitude
                                     true
                                 }
-                                map.setStyle(openFreeMap3DStyle) { style ->
+                                map.setStyle(Style.Builder().fromJson(googleRoadStyleJson)) { style ->
                                     setupMapLayers(style)
                                 }
                                 map.cameraPosition = CameraPosition.Builder()
@@ -1271,28 +1329,42 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         onSelectRouteIndex = { idx ->
                         selectedRouteIndex = idx
                         simIndex = 0
+                        currentStepIndex = 1
+                        val chosen = routes.getOrNull(idx)
+                        if (chosen != null) {
+                            val km = chosen.totalDistanceMeters / 1000.0
+                            val mins = (chosen.totalDurationSec / 60).coerceAtLeast(1)
+                            aiReplyBanner = String.format("Đã chuyển sang Tuyến %d (%.1f km · %d phút)", idx + 1, km, mins)
+                            speakIfAllowed(
+                                String.format("Đã chọn tuyến %d, khoảng cách %.1f ki lô mét, dự kiến %d phút. Bắt đầu dẫn đường.", idx + 1, km, mins),
+                                isAlert = false,
+                                utteranceId = "route_switch"
+                            )
+                        }
+                        enterNavigationState()
                     },
                         onRouteToPin = {
                         pinnedLocation?.let { pin ->
                             pinnedLocation = null
+                            aiReplyBanner = "⏳ Đang tìm đường tới điểm đã ghim..."
                             scope.launch {
                                 val fetched = RoutingClient.fetchRoadRoutes(
-                                    carLat, carLon, pin.first, pin.second, "Điểm đã ghim",
+                                    smoothLat, smoothLon, pin.first, pin.second, "Điểm đã ghim",
                                     avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
                                 )
                                 if (fetched.isNotEmpty()) {
                                     routes = fetched
                                     selectedRouteIndex = 0
                                     simIndex = 0
+                                    currentStepIndex = 1
                                     isOffRoute = false
-                                    isNavigating = false
-                                    isFollowGps = false
-                                    mapRef?.let { map ->
-                                        val b = LatLngBounds.Builder()
-                                        fetched[0].coordinates.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
-                                        map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
-                                    }
-                                    speakIfAllowed("Đã tìm thấy tuyến đường đến điểm đã ghim", isAlert = false, utteranceId = "pin")
+                                    enterNavigationState()
+                                    val km = fetched[0].totalDistanceMeters / 1000.0
+                                    val mins = (fetched[0].totalDurationSec / 60).coerceAtLeast(1)
+                                    aiReplyBanner = String.format("Đang dẫn đường tới điểm đã ghim (%.1f km · %d phút)", km, mins)
+                                    speakIfAllowed("Bắt đầu dẫn đường đến điểm đã ghim", isAlert = false, utteranceId = "pin")
+                                } else {
+                                    aiReplyBanner = "Không tìm được tuyến đường tới điểm đã ghim."
                                 }
                             }
                         }
@@ -1357,7 +1429,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     CameraPosition.Builder()
                                         .target(forwardLookTarget(carLat, carLon, targetBearing, mapZoomLevel, settings.is3dPerspective))
                                         .bearing(targetBearing)
-                                        .tilt(if (settings.is3dPerspective) 60.0 else 0.0)
+                                        .tilt(if (settings.is3dPerspective) 65.0 else 0.0)
                                         .zoom(mapZoomLevel)
                                         .build()
                                 ),
@@ -1704,28 +1776,111 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val size = 180
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val cx = size / 2f
-        val cy = size / 2f
+        val bodyCol = android.graphics.Color.parseColor(vehicleColor.hexColor)
+        val darkGlass = android.graphics.Color.parseColor("#0F172A")
+        val lightGlass = android.graphics.Color.parseColor("#1E293B")
+        val outlineCol = if (vehicleColor == VehicleColor.WHITE || vehicleColor == VehicleColor.SILVER)
+            android.graphics.Color.parseColor("#334155") else android.graphics.Color.WHITE
 
-        val resId = when (style) {
-            VehicleIconStyle.CAR_BLUE -> R.drawable.ic_veh_con
-            VehicleIconStyle.SUV_WHITE -> R.drawable.ic_veh_suv
-            VehicleIconStyle.PICKUP -> R.drawable.ic_veh_bantai
-            VehicleIconStyle.TRUCK_LIGHT -> R.drawable.ic_veh_tainhe
-            VehicleIconStyle.TRUCK -> R.drawable.ic_veh_tai
-            VehicleIconStyle.TRUCK_CONT -> R.drawable.ic_veh_cont
-            VehicleIconStyle.MOTORBIKE -> R.drawable.ic_veh_may
+        fun drawWheels(w: Float, topY: Float, botY: Float) {
+            paint.color = android.graphics.Color.parseColor("#111827")
+            canvas.drawRoundRect(RectF(cx - w - 5f, topY, cx - w + 4f, topY + 24f), 4f, 4f, paint)
+            canvas.drawRoundRect(RectF(cx + w - 4f, topY, cx + w + 5f, topY + 24f), 4f, 4f, paint)
+            canvas.drawRoundRect(RectF(cx - w - 5f, botY - 24f, cx - w + 4f, botY), 4f, 4f, paint)
+            canvas.drawRoundRect(RectF(cx + w - 4f, botY - 24f, cx + w + 5f, botY), 4f, 4f, paint)
         }
-        ContextCompat.getDrawable(this, resId)?.let { d ->
-            val w = 156
-            val h = 98
-            val left = (cx - w / 2f).toInt()
-            val top = (cy - h / 2f).toInt()
-            canvas.save()
-            canvas.rotate(-90f, cx, cy)
-            d.setBounds(left, top, left + w, top + h)
-            d.draw(canvas)
-            canvas.restore()
+
+        fun drawHeadAndTailLights(w: Float, topY: Float, botY: Float) {
+            paint.color = android.graphics.Color.parseColor("#BAE6FD")
+            canvas.drawRoundRect(RectF(cx - w + 8f, topY + 3f, cx - w + 22f, topY + 10f), 3f, 3f, paint)
+            canvas.drawRoundRect(RectF(cx + w - 22f, topY + 3f, cx + w - 8f, topY + 10f), 3f, 3f, paint)
+            paint.color = android.graphics.Color.parseColor("#EF4444")
+            canvas.drawRoundRect(RectF(cx - w + 8f, botY - 9f, cx + w - 8f, botY - 3f), 3f, 3f, paint)
+        }
+
+        when (style) {
+            VehicleIconStyle.MOTORBIKE -> {
+                paint.color = darkGlass
+                canvas.drawRoundRect(RectF(cx - 10f, 16f, cx + 10f, 164f), 10f, 10f, paint)
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - 19f, 42f, cx + 19f, 146f), 14f, 14f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - 15f, 46f, cx + 15f, 142f), 11f, 11f, paint)
+                paint.color = android.graphics.Color.parseColor("#38BDF8")
+                canvas.drawRoundRect(RectF(cx - 11f, 34f, cx + 11f, 54f), 6f, 6f, paint)
+                paint.color = darkGlass
+                canvas.drawRoundRect(RectF(cx - 10f, 84f, cx + 10f, 128f), 6f, 6f, paint)
+                paint.color = android.graphics.Color.parseColor("#EF4444")
+                canvas.drawRect(cx - 8f, 142f, cx + 8f, 148f, paint)
+            }
+            VehicleIconStyle.TRUCK_CONT -> {
+                val w = 38f
+                drawWheels(w, 22f, 158f)
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - w, 12f, cx + w, 54f), 10f, 10f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w + 4f, 16f, cx + w - 4f, 50f), 7f, 7f, paint)
+                paint.color = darkGlass
+                canvas.drawRoundRect(RectF(cx - w + 9f, 22f, cx + w - 9f, 36f), 4f, 4f, paint)
+                // Container trailer at rear
+                paint.color = android.graphics.Color.parseColor("#E2E8F0")
+                canvas.drawRoundRect(RectF(cx - w, 58f, cx + w, 168f), 6f, 6f, paint)
+                paint.color = android.graphics.Color.parseColor("#DC2626")
+                canvas.drawRect(cx - w + 4f, 64f, cx - w + 9f, 162f, paint)
+                canvas.drawRect(cx + w - 9f, 64f, cx + w - 4f, 162f, paint)
+                drawHeadAndTailLights(w, 12f, 168f)
+            }
+            VehicleIconStyle.TRUCK, VehicleIconStyle.TRUCK_LIGHT -> {
+                val w = if (style == VehicleIconStyle.TRUCK) 37f else 33f
+                drawWheels(w, 24f, 152f)
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, 164f), 12f, 12f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, 58f), 8f, 8f, paint)
+                paint.color = darkGlass
+                canvas.drawRoundRect(RectF(cx - w + 9f, 24f, cx + w - 9f, 40f), 4f, 4f, paint)
+                paint.color = android.graphics.Color.parseColor("#E2E8F0")
+                canvas.drawRoundRect(RectF(cx - w + 4f, 62f, cx + w - 4f, 160f), 6f, 6f, paint)
+                paint.color = android.graphics.Color.parseColor("#CBD5E1")
+                for (yLine in listOf(86f, 112f, 138f)) {
+                    canvas.drawRect(cx - w + 8f, yLine, cx + w - 8f, yLine + 2f, paint)
+                }
+                drawHeadAndTailLights(w, 14f, 164f)
+            }
+            VehicleIconStyle.PICKUP -> {
+                val w = 36f
+                drawWheels(w, 26f, 148f)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w - 7f, 48f, cx + w + 7f, 60f), 4f, 4f, paint)
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, 164f), 16f, 16f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, 160f), 13f, 13f, paint)
+                paint.color = darkGlass
+                canvas.drawRoundRect(RectF(cx - w + 9f, 42f, cx + w - 9f, 94f), 8f, 8f, paint)
+                paint.color = lightGlass
+                canvas.drawRoundRect(RectF(cx - w + 9f, 102f, cx + w - 9f, 148f), 6f, 6f, paint)
+                drawHeadAndTailLights(w, 14f, 164f)
+            }
+            VehicleIconStyle.SUV_WHITE, VehicleIconStyle.CAR_BLUE -> {
+                val w = if (style == VehicleIconStyle.SUV_WHITE) 36f else 33f
+                drawWheels(w, 26f, 148f)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w - 7f, 48f, cx + w + 7f, 60f), 4f, 4f, paint)
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, 164f), 20f, 20f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, 160f), 17f, 17f, paint)
+                // Top-down panoramic windshield + roof + rear window
+                paint.color = darkGlass
+                val glassBot = if (style == VehicleIconStyle.SUV_WHITE) 136f else 124f
+                canvas.drawRoundRect(RectF(cx - w + 9f, 42f, cx + w - 9f, glassBot), 11f, 11f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w + 12f, 68f, cx + w - 12f, 102f), 6f, 6f, paint)
+                drawHeadAndTailLights(w, 14f, 164f)
+            }
         }
         return bmp
     }

@@ -86,10 +86,10 @@ object RoutingClient {
     }
 
     fun smartZoomForSpeed(speedKmh: Int): Double = when {
-        speedKmh <= 25 -> 16.0
-        speedKmh <= 55 -> 15.6
-        speedKmh <= 85 -> 15.0
-        else -> 14.4
+        speedKmh <= 25 -> 16.6
+        speedKmh <= 55 -> 16.1
+        speedKmh <= 85 -> 15.5
+        else -> 14.8
     }
 
     fun safeFollowingDistanceMeters(speedKmh: Int): Int = when {
@@ -249,8 +249,8 @@ object RoutingClient {
                     val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (Android)")
-                        connectTimeout = 7500
-                        readTimeout = 7500
+                        connectTimeout = 4500
+                        readTimeout = 5000
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
@@ -285,8 +285,8 @@ object RoutingClient {
                     val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (contact@laixeviet.vn)")
-                        connectTimeout = 7500
-                        readTimeout = 7500
+                        connectTimeout = 4500
+                        readTimeout = 5000
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val arr = JSONArray(body)
@@ -408,8 +408,8 @@ object RoutingClient {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "LaiXeVietNav/1.5")
-                connectTimeout = 12000
-                readTimeout = 18000
+                connectTimeout = 4500
+                readTimeout = 6000
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val body = conn.inputStream.bufferedReader().use { it.readText() }

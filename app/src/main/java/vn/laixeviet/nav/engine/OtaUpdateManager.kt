@@ -68,8 +68,12 @@ object OtaUpdateManager {
                 throw IllegalStateException("Bản phát hành $tag chưa đính kèm tệp .apk.")
             }
 
-            val runNum = tag.substringAfterLast(".").toIntOrNull() ?: 0
-            val remoteCode = runNum + 10
+            val cleanTag = tag.removePrefix("v")
+            val parts = cleanTag.split(".")
+            val major = parts.getOrNull(0)?.toIntOrNull() ?: 1
+            val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            val remoteCode = major * 1000 + minor * 100 + patch
             val hasUpdate = remoteCode > BuildConfig.VERSION_CODE
 
             ReleaseInfo(

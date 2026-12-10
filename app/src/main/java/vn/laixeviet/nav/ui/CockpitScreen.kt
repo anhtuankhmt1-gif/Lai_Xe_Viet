@@ -303,7 +303,6 @@ fun CockpitOverlay(
                 onUpdateSettings = cb.onUpdateSettings,
                 onSelectRouteIndex = { idx ->
                     cb.onSelectRouteIndex(idx)
-                    cb.onPreviewRouteOverview()
                 },
                 onStartNavigationMode = cb.onStartNavigationMode,
                 onClose = { showRouteDetailsSheet = false },
@@ -407,42 +406,68 @@ private fun CockpitTopHud(
                 "đến" in tl || "đích" in tl -> "🏁"
                 else -> "↑"
             }
-            Row(
+            val km = activeRoute.totalDistanceMeters / 1000.0
+            val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xF0065F46), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .background(Color(0xF5064E3B), RoundedCornerShape(18.dp))
+                    .border(1.5.dp, Color(0xFF10B981), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(Color(0xFF047857), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFF34D399), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(turnArrow, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .background(Color(0xFF059669), RoundedCornerShape(14.dp))
+                            .border(1.5.dp, Color(0xFF6EE7B7), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(turnArrow, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black)
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            state.nextStepDistText,
+                            color = Color(0xFF6EE7B7),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            state.turnText,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                val km = activeRoute.totalDistanceMeters / 1000.0
-                val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(state.nextStepDistText, color = Color(0xFFA7F3D0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0x40000000), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        state.turnText,
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        String.format("🏁 %s · %.1f km · %d phút", activeRoute.destinationName, km, mins),
+                        String.format("🏁 %s", activeRoute.destinationName),
                         color = Color(0xFFECFDF5),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        String.format("%.1f km · %d phút", km, mins),
+                        color = Color(0xFFA7F3D0),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
                 }
             }
@@ -689,8 +714,9 @@ private fun CockpitRightControls(
             HorizontalDivider(modifier = Modifier.width(26.dp), color = Color(0xFF334155))
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(40.dp)
                     .background(Color(0xFF0284C7), CircleShape)
+                    .border(1.5.dp, Color(0xFF7DD3FC), CircleShape)
                     .clickable {
                         val nextSpd = when {
                             simSpeedKmh < 50 -> 60
@@ -702,7 +728,10 @@ private fun CockpitRightControls(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("$simSpeedKmh", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$simSpeedKmh", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text("km/h", color = Color(0xFFE0F2FE), fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                }
             }
             Box(
                 modifier = Modifier
