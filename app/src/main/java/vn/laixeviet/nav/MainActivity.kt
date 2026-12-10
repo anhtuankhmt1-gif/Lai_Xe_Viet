@@ -356,7 +356,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun forwardLookTarget(lat: Double, lon: Double, bearingDeg: Double, zoom: Double, is3d: Boolean): LatLng {
-                val baseMeters = if (is3d) 280.0 else 210.0
+                val baseMeters = if (is3d) 360.0 else 230.0
                 val distMeters = (baseMeters * Math.pow(2.0, 16.0 - zoom)).coerceIn(30.0, 2600.0)
                 val rad = Math.toRadians(bearingDeg)
                 val dLat = (distMeters * Math.cos(rad)) / 111320.0
@@ -384,7 +384,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 mapZoomLevel = targetZ
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder().target(forwardLookTarget(carLat, carLon, carBearing, targetZ, settings.is3dPerspective)).bearing(carBearing).zoom(targetZ).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
+                        CameraPosition.Builder().target(forwardLookTarget(carLat, carLon, carBearing, targetZ, settings.is3dPerspective)).bearing(carBearing).zoom(targetZ).tilt(if (settings.is3dPerspective) 60.0 else 0.0).build()
                     )
                 )
             }
@@ -812,7 +812,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             CameraPosition.Builder()
                                 .target(forwardLookTarget(lat, lon, camBearing, mapZoomLevel, settings.is3dPerspective))
                                 .bearing(camBearing)
-                                .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                                .tilt(if (settings.is3dPerspective) 60.0 else 0.0)
                                 .zoom(mapZoomLevel)
                                 .build()
                         )
@@ -1094,7 +1094,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),
                     PropertyFactory.iconRotationAlignment("map"),
-                    PropertyFactory.iconPitchAlignment("map"),
+                    PropertyFactory.iconPitchAlignment("viewport"),
                     PropertyFactory.iconRotate(carBearing.toFloat()),
                     PropertyFactory.iconSize(settings.vehicleIconSize.scale)
                 ))
@@ -1121,7 +1121,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 map.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         CameraPosition.Builder(cam)
-                            .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                            .tilt(if (settings.is3dPerspective) 60.0 else 0.0)
                             .build()
                     )
                 )
@@ -1357,7 +1357,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     CameraPosition.Builder()
                                         .target(forwardLookTarget(carLat, carLon, targetBearing, mapZoomLevel, settings.is3dPerspective))
                                         .bearing(targetBearing)
-                                        .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                                        .tilt(if (settings.is3dPerspective) 60.0 else 0.0)
                                         .zoom(mapZoomLevel)
                                         .build()
                                 ),

@@ -868,30 +868,54 @@ private fun CockpitBottomArea(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0xFF1E293B), RoundedCornerShape(9.dp))
-                            .clickable { cb.onPreviewRouteOverview() }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
-                    ) { Text("🗺️", fontSize = 12.sp) }
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0xFF1E293B), RoundedCornerShape(9.dp))
-                            .clickable { onOpenRouteDetails() }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
-                    ) { Text("Chi tiết", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                    Box(
-                        modifier = Modifier
-                            .background(if (state.isNavigating) Color(0xFFD97706) else Color(0xFF2563EB), RoundedCornerShape(9.dp))
-                            .clickable { if (state.isNavigating) cb.onStopNavigationMode() else cb.onStartNavigationMode() }
-                            .padding(horizontal = 9.dp, vertical = 7.dp)
-                    ) { Text(if (state.isNavigating) "Dừng" else "Bắt đầu", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0xFFDC2626), RoundedCornerShape(9.dp))
-                            .clickable { cb.onEndNavigationMode() }
-                            .padding(horizontal = 8.dp, vertical = 7.dp)
-                    ) { Text("Kết thúc", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    if (!state.isNavigating) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF0284C7), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    cb.onPreviewRouteOverview()
+                                    onOpenRouteDetails()
+                                }
+                                .padding(horizontal = 9.dp, vertical = 8.dp)
+                        ) { Text("🗺️ Xem lộ trình", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF2563EB), RoundedCornerShape(10.dp))
+                                .clickable { cb.onStartNavigationMode() }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) { Text("▶ Bắt đầu", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF334155), RoundedCornerShape(10.dp))
+                                .clickable { cb.onEndNavigationMode() }
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) { Text("✕", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF1E293B), RoundedCornerShape(9.dp))
+                                .clickable { cb.onPreviewRouteOverview() }
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                        ) { Text("🗺️", fontSize = 12.sp) }
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF1E293B), RoundedCornerShape(9.dp))
+                                .clickable { onOpenRouteDetails() }
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                        ) { Text("Chi tiết", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFFD97706), RoundedCornerShape(9.dp))
+                                .clickable { cb.onStopNavigationMode() }
+                                .padding(horizontal = 9.dp, vertical = 7.dp)
+                        ) { Text("Dừng", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFFDC2626), RoundedCornerShape(9.dp))
+                                .clickable { cb.onEndNavigationMode() }
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                        ) { Text("Kết thúc", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
                 }
             }
         }

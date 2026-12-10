@@ -16,7 +16,7 @@ android {
         targetSdk = 35
         versionCode = ciRunNumber + 10
         versionName = "1.2.$ciRunNumber"
-        buildConfigField("String", "PACKAGE_VERSION", "\"v2.0\"")
+        buildConfigField("String", "PACKAGE_VERSION", "\"v2.1\"")
     }
 
     signingConfigs {
