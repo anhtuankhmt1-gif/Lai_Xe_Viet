@@ -13,16 +13,27 @@ enum class RouteLineColorMode(val label: String, val hexColor: String) {
 
 enum class VehicleType(val label: String, val speedOffsetKmh: Int) {
     CAR("Ô tô con", 0),
+    PICKUP("Xe bán tải", 0),
     BUS_TRUCK_SMALL("Khách / Tải nhỏ", -10),
     TRUCK_HEAVY("Tải nặng / Cont", -20)
 }
 
 enum class VehicleIconStyle(val label: String, val emoji: String) {
-    CAR_BLUE("Sedan", "🚙"),
-    SUV_WHITE("SUV", "🚗"),
+    CAR_BLUE("Sedan", "🚗"),
+    SUV_WHITE("SUV", "🚙"),
+    PICKUP("Bán tải", "🛻"),
     TRUCK("Xe tải", "🚚"),
     MOTORBIKE("Xe máy", "🏍️"),
     NAV_ARROW("Mũi tên", "➤")
+}
+
+enum class VehicleColor(val label: String, val hexColor: String) {
+    YELLOW("Vàng", "#FACC15"),
+    BLUE("Xanh", "#2563EB"),
+    WHITE("Trắng", "#F8FAFC"),
+    BLACK("Đen", "#1E293B"),
+    RED("Đỏ", "#DC2626"),
+    SILVER("Bạc", "#94A3B8")
 }
 
 enum class MapStyleMode(val label: String) {
@@ -36,6 +47,7 @@ data class AppSettings(
     val mapStyleMode: MapStyleMode = MapStyleMode.LIGHT_3D,
     val is3dPerspective: Boolean = true,
     val vehicleIconStyle: VehicleIconStyle = VehicleIconStyle.CAR_BLUE,
+    val vehicleColor: VehicleColor = VehicleColor.YELLOW,
     val offlineModeEnabled: Boolean = false,
     val autoCacheRouteTiles: Boolean = true,
     // Cài đặt cảnh báo

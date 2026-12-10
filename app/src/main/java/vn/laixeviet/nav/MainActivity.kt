@@ -835,9 +835,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(settings.vehicleIconStyle, mapRef) {
+            LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, mapRef) {
                 mapRef?.getStyle { style ->
-                    style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle))
+                    style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 }
             }
 
@@ -931,20 +931,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.lineWidth(6f), PropertyFactory.lineColor("#64748B"), PropertyFactory.lineOpacity(0.6f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("route-source", emptyFeatureCollection()))
+                style.addLayer(LineLayer("route-casing-layer", "route-source").withProperties(
+                    PropertyFactory.lineWidth(18f), PropertyFactory.lineColor("#0F172A"), PropertyFactory.lineOpacity(0.75f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                ))
                 style.addLayer(LineLayer("route-layer", "route-source").withProperties(
-                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor(settings.routeLineColorMode.hexColor), PropertyFactory.lineOpacity(0.65f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(13f), PropertyFactory.lineColor(settings.routeLineColorMode.hexColor), PropertyFactory.lineOpacity(0.88f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("traffic-green-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-green-layer", "traffic-green-source").withProperties(
-                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#10B981"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor("#10B981"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("traffic-amber-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-amber-layer", "traffic-amber-source").withProperties(
-                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#F59E0B"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor("#F59E0B"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("traffic-red-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-red-layer", "traffic-red-source").withProperties(
-                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addImage("icon-cam-phat-nguoi", buildSafetyIconBitmap(SafetyCategory.CAMERA_PHAT_NGUOI))
                 style.addImage("icon-cam-toc-do", buildSafetyIconBitmap(SafetyCategory.CAMERA_TOC_DO))
@@ -966,30 +969,43 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         PropertyFactory.iconSize(0.75f)
                     ))
                 }
+                style.addImage("icon-convoy", buildMapMarkerBitmap("convoy"))
+                style.addImage("icon-ev", buildMapMarkerBitmap("ev"))
+                style.addImage("icon-pin", buildMapMarkerBitmap("pin"))
+                style.addImage("icon-incident", buildMapMarkerBitmap("incident"))
+
                 style.addSource(GeoJsonSource("convoy-source", emptyFeatureCollection()))
-                style.addLayer(CircleLayer("convoy-layer", "convoy-source").withProperties(
-                    PropertyFactory.circleRadius(7f), PropertyFactory.circleColor("#6366F1"),
-                    PropertyFactory.circleStrokeWidth(2f), PropertyFactory.circleStrokeColor("#FFFFFF")
+                style.addLayer(SymbolLayer("convoy-layer", "convoy-source").withProperties(
+                    PropertyFactory.iconImage("icon-convoy"),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(0.75f)
                 ))
                 style.addSource(GeoJsonSource("ev-source", buildFeatureCollection(evStations.map { it.lat to it.lon })))
-                style.addLayer(CircleLayer("ev-layer", "ev-source").withProperties(
-                    PropertyFactory.circleRadius(7f), PropertyFactory.circleColor("#10B981"),
-                    PropertyFactory.circleStrokeWidth(2f), PropertyFactory.circleStrokeColor("#FFFFFF")
+                style.addLayer(SymbolLayer("ev-layer", "ev-source").withProperties(
+                    PropertyFactory.iconImage("icon-ev"),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(0.75f)
                 ))
                 style.addSource(GeoJsonSource("pin-source", emptyFeatureCollection()))
-                style.addLayer(CircleLayer("pin-layer", "pin-source").withProperties(
-                    PropertyFactory.circleRadius(10f), PropertyFactory.circleColor("#F59E0B"),
-                    PropertyFactory.circleStrokeWidth(3f), PropertyFactory.circleStrokeColor("#FFFFFF")
+                style.addLayer(SymbolLayer("pin-layer", "pin-source").withProperties(
+                    PropertyFactory.iconImage("icon-pin"),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(0.95f)
                 ))
                 style.addSource(GeoJsonSource("incident-source", emptyFeatureCollection()))
-                style.addLayer(CircleLayer("incident-layer", "incident-source").withProperties(
-                    PropertyFactory.circleRadius(9f), PropertyFactory.circleColor("#9333EA"),
-                    PropertyFactory.circleStrokeWidth(2.5f), PropertyFactory.circleStrokeColor("#FFFFFF")
+                style.addLayer(SymbolLayer("incident-layer", "incident-source").withProperties(
+                    PropertyFactory.iconImage("icon-incident"),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(0.85f)
                 ))
-                style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle))
+                style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
-                    PropertyFactory.circleRadius(18f),
+                    PropertyFactory.circleRadius(28f),
                     PropertyFactory.circleColor("#38BDF8"),
                     PropertyFactory.circleOpacity(0.22f)
                 ))
@@ -1000,7 +1016,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconRotationAlignment("map"),
                     PropertyFactory.iconPitchAlignment("map"),
                     PropertyFactory.iconRotate(carBearing.toFloat()),
-                    PropertyFactory.iconSize(1.25f)
+                    PropertyFactory.iconSize(1.55f)
                 ))
             }
 
@@ -1367,6 +1383,82 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun buildMapMarkerBitmap(kind: String): Bitmap {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        when (kind) {
+            "pin" -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, 24f, 20f, paint)
+                paint.color = android.graphics.Color.parseColor("#EF4444")
+                canvas.drawCircle(cx, 24f, 16f, paint)
+                val tip = Path().apply {
+                    moveTo(cx - 13f, 34f)
+                    lineTo(cx + 13f, 34f)
+                    lineTo(cx, 58f)
+                    close()
+                }
+                canvas.drawPath(tip, paint)
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, 24f, 6f, paint)
+            }
+            "ev" -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, cy, 26f, paint)
+                paint.color = android.graphics.Color.parseColor("#059669")
+                canvas.drawCircle(cx, cy, 22f, paint)
+                val bolt = Path().apply {
+                    moveTo(cx + 4f, 14f)
+                    lineTo(cx - 9f, 34f)
+                    lineTo(cx, 34f)
+                    lineTo(cx - 4f, 50f)
+                    lineTo(cx + 10f, 29f)
+                    lineTo(cx + 1f, 29f)
+                    close()
+                }
+                paint.color = android.graphics.Color.parseColor("#FEF08A")
+                canvas.drawPath(bolt, paint)
+            }
+            "convoy" -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, cy, 26f, paint)
+                paint.color = android.graphics.Color.parseColor("#4F46E5")
+                canvas.drawCircle(cx, cy, 22f, paint)
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawRoundRect(RectF(cx - 11f, 18f, cx + 11f, 46f), 6f, 6f, paint)
+                paint.color = android.graphics.Color.parseColor("#1E1B4B")
+                canvas.drawRoundRect(RectF(cx - 8f, 22f, cx + 8f, 31f), 3f, 3f, paint)
+            }
+            else -> { // incident
+                val diamond = Path().apply {
+                    moveTo(cx, 6f)
+                    lineTo(size - 6f, cy)
+                    lineTo(cx, size - 6f)
+                    lineTo(6f, cy)
+                    close()
+                }
+                paint.color = android.graphics.Color.parseColor("#F59E0B")
+                canvas.drawPath(diamond, paint)
+                paint.color = android.graphics.Color.WHITE
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4f
+                canvas.drawPath(diamond, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                paint.textSize = 28f
+                paint.textAlign = Paint.Align.CENTER
+                paint.isFakeBoldText = true
+                canvas.drawText("!", cx, cy + 10f, paint)
+            }
+        }
+        return bmp
+    }
+
     private fun buildSafetyIconBitmap(category: SafetyCategory): Bitmap {
         val size = 64
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -1437,73 +1529,95 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return bmp
     }
 
-    private fun buildVehicleBitmap(style: VehicleIconStyle): Bitmap {
-        val size = 96
+    private fun buildVehicleBitmap(style: VehicleIconStyle, vehicleColor: VehicleColor): Bitmap {
+        val size = 160
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val cx = size / 2f
         val cy = size / 2f
+        val bodyCol = android.graphics.Color.parseColor(vehicleColor.hexColor)
+        val outlineCol = if (vehicleColor == VehicleColor.WHITE)
+            android.graphics.Color.parseColor("#334155")
+        else
+            android.graphics.Color.WHITE
 
         when (style) {
             VehicleIconStyle.NAV_ARROW -> {
                 val p = Path().apply {
-                    moveTo(cx, 10f)
-                    lineTo(size - 16f, size - 14f)
-                    lineTo(cx, size - 28f)
-                    lineTo(16f, size - 14f)
+                    moveTo(cx, 12f)
+                    lineTo(size - 22f, size - 18f)
+                    lineTo(cx, size - 44f)
+                    lineTo(22f, size - 18f)
                     close()
                 }
-                paint.color = android.graphics.Color.WHITE
+                paint.color = outlineCol
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 7f
+                paint.strokeWidth = 10f
                 canvas.drawPath(p, paint)
                 paint.style = Paint.Style.FILL
-                paint.color = android.graphics.Color.parseColor("#2563EB")
+                paint.color = bodyCol
                 canvas.drawPath(p, paint)
             }
             VehicleIconStyle.MOTORBIKE -> {
                 paint.color = android.graphics.Color.parseColor("#0F172A")
-                canvas.drawRoundRect(RectF(cx - 8f, 12f, cx + 8f, size - 12f), 8f, 8f, paint)
-                paint.color = android.graphics.Color.parseColor("#EF4444")
-                canvas.drawRoundRect(RectF(cx - 11f, 24f, cx + 11f, size - 24f), 8f, 8f, paint)
+                canvas.drawRoundRect(RectF(cx - 12f, 16f, cx + 12f, size - 16f), 12f, 12f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - 16f, 38f, cx + 16f, size - 36f), 12f, 12f, paint)
                 paint.color = android.graphics.Color.parseColor("#38BDF8")
-                canvas.drawCircle(cx, cy - 2f, 9f, paint)
+                canvas.drawCircle(cx, cy - 4f, 14f, paint)
+                paint.color = android.graphics.Color.parseColor("#FEF08A")
+                canvas.drawCircle(cx, 22f, 6f, paint)
             }
             VehicleIconStyle.TRUCK -> {
-                paint.color = android.graphics.Color.WHITE
-                canvas.drawRoundRect(RectF(cx - 22f, 10f, cx + 22f, size - 10f), 10f, 10f, paint)
-                paint.color = android.graphics.Color.parseColor("#F59E0B")
-                canvas.drawRoundRect(RectF(cx - 18f, 14f, cx + 18f, 38f), 8f, 8f, paint)
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - 34f, 12f, cx + 34f, size - 12f), 14f, 14f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - 29f, 17f, cx + 29f, 58f), 10f, 10f, paint)
                 paint.color = android.graphics.Color.parseColor("#CBD5E1")
-                canvas.drawRoundRect(RectF(cx - 19f, 41f, cx + 19f, size - 14f), 6f, 6f, paint)
+                canvas.drawRoundRect(RectF(cx - 30f, 63f, cx + 30f, size - 17f), 8f, 8f, paint)
                 paint.color = android.graphics.Color.parseColor("#0F172A")
-                canvas.drawRect(cx - 14f, 18f, cx + 14f, 27f, paint)
+                canvas.drawRoundRect(RectF(cx - 22f, 22f, cx + 22f, 38f), 5f, 5f, paint)
+            }
+            VehicleIconStyle.PICKUP -> {
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - 34f, 14f, cx + 34f, size - 14f), 18f, 18f, paint)
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - 29f, 19f, cx + 29f, size - 19f), 14f, 14f, paint)
+                // Cabin windshield
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawRoundRect(RectF(cx - 22f, 40f, cx + 22f, 70f), 8f, 8f, paint)
+                // Open cargo bed
+                paint.color = android.graphics.Color.parseColor("#334155")
+                canvas.drawRoundRect(RectF(cx - 22f, 86f, cx + 22f, size - 25f), 6f, 6f, paint)
+                // Headlights & Taillights
+                paint.color = android.graphics.Color.parseColor("#FEF08A")
+                canvas.drawCircle(cx - 18f, 24f, 5f, paint)
+                canvas.drawCircle(cx + 18f, 24f, 5f, paint)
+                paint.color = android.graphics.Color.parseColor("#EF4444")
+                canvas.drawRect(cx - 22f, size - 23f, cx + 22f, size - 19f, paint)
             }
             VehicleIconStyle.SUV_WHITE, VehicleIconStyle.CAR_BLUE -> {
-                val bodyColor = if (style == VehicleIconStyle.SUV_WHITE)
-                    android.graphics.Color.parseColor("#F8FAFC")
-                else
-                    android.graphics.Color.parseColor("#2563EB")
-                val borderColor = if (style == VehicleIconStyle.SUV_WHITE)
-                    android.graphics.Color.parseColor("#334155")
-                else
-                    android.graphics.Color.WHITE
-                // Shadow/Outline
-                paint.color = borderColor
-                canvas.drawRoundRect(RectF(cx - 20f, 12f, cx + 20f, size - 12f), 14f, 14f, paint)
-                // Car Body
-                paint.color = bodyColor
-                canvas.drawRoundRect(RectF(cx - 17f, 15f, cx + 17f, size - 15f), 12f, 12f, paint)
-                // Windshield
+                val w = if (style == VehicleIconStyle.SUV_WHITE) 34f else 31f
+                // Side mirrors
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w - 6f, 46f, cx + w + 6f, 58f), 4f, 4f, paint)
+                // Outline
+                paint.color = outlineCol
+                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, size - 14f), 22f, 22f, paint)
+                // Car body
+                paint.color = bodyCol
+                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, size - 18f), 18f, 18f, paint)
+                // Panoramic windshield & roof glass
                 paint.color = android.graphics.Color.parseColor("#0F172A")
-                canvas.drawRoundRect(RectF(cx - 13f, 26f, cx + 13f, 44f), 5f, 5f, paint)
-                // Rear window
-                canvas.drawRoundRect(RectF(cx - 12f, size - 32f, cx + 12f, size - 22f), 4f, 4f, paint)
+                canvas.drawRoundRect(RectF(cx - w + 9f, 42f, cx + w - 9f, 108f), 12f, 12f, paint)
+                // Taillight bar
+                paint.color = android.graphics.Color.parseColor("#EF4444")
+                canvas.drawRoundRect(RectF(cx - w + 9f, size - 25f, cx + w - 9f, size - 20f), 3f, 3f, paint)
                 // Headlights
                 paint.color = android.graphics.Color.parseColor("#FEF08A")
-                canvas.drawCircle(cx - 11f, 18f, 3.5f, paint)
-                canvas.drawCircle(cx + 11f, 18f, 3.5f, paint)
+                canvas.drawCircle(cx - w + 12f, 24f, 5f, paint)
+                canvas.drawCircle(cx + w - 12f, 24f, 5f, paint)
             }
         }
         return bmp
