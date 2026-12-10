@@ -540,6 +540,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             onVoiceResultCallback = { spoken -> handleAiCommandText(spoken) }
 
+            fun startVoiceRecognition() {
+                val launched = runCatching {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói: Tìm đường đi... hoặc hỏi AI")
+                    }
+                    voiceLauncher.launch(intent)
+                }.isSuccess
+                if (!launched) {
+                    aiReplyBanner = "Thiết bị chưa bật nhận dạng giọng nói Google. Hãy dùng nút 🤖 để nhập lệnh."
+                }
+            }
+
             fun normalizeVi(input: String): String {
                 val n = Normalizer.normalize(input, Normalizer.Form.NFD)
                 return n.replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
@@ -554,8 +568,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (!settings.wakeWordEnabled || !hasAudioPerm || wakeNorm.isBlank() ||
                     !SpeechRecognizer.isRecognitionAvailable(this@MainActivity)
                 ) {
-                    return@DisposableEffect onDispose {}
-                }
+                    onDispose {}
+                } else {
                 val handler = Handler(Looper.getMainLooper())
                 var disposed = false
                 val recognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
@@ -631,19 +645,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     handler.removeCallbacksAndMessages(null)
                     runCatching { recognizer.destroy() }
                 }
-            }
-
-            fun startVoiceRecognition() {
-                val launched = runCatching {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói: Tìm đường đi... hoặc hỏi AI")
-                    }
-                    voiceLauncher.launch(intent)
-                }.isSuccess
-                if (!launched) {
-                    aiReplyBanner = "Thiết bị chưa bật nhận dạng giọng nói Google. Hãy dùng nút 🤖 để nhập lệnh."
                 }
             }
 
