@@ -24,10 +24,9 @@ data class ConeAlert(val point: SafetyPoint, val distanceMeters: Int)
 
 object ForwardConeEngine {
     fun ttcRangeMeters(speedKmh: Int): Double = when {
-        speedKmh < 40 -> 400.0
-        speedKmh <= 60 -> 600.0
-        speedKmh <= 80 -> 900.0
-        else -> 1300.0
+        speedKmh < 50 -> 650.0
+        speedKmh <= 80 -> 1000.0
+        else -> 1500.0
     }
 
     fun scan(
@@ -48,7 +47,7 @@ object ForwardConeEngine {
             if (!sameDir) return@mapNotNull null
 
             val onActiveRoute = routeCoords.isNotEmpty() && isNearRoute(pt.lat, pt.lon, routeCoords, 45.0)
-            val inCone = if (onActiveRoute) diffToPt <= 65.0 else diffToPt <= 38.0
+            val inCone = if (onActiveRoute) diffToPt <= 85.0 else diffToPt <= 55.0
             if (inCone) ConeAlert(pt, dist.roundToInt()) else null
         }.sortedBy { it.distanceMeters }.take(3)
     }
@@ -59,9 +58,9 @@ object ForwardConeEngine {
         coords: List<Pair<Double, Double>>,
         maxMeters: Double
     ): Boolean {
-        val step = (coords.size / 180).coerceAtLeast(1)
-        for (i in coords.indices step step) {
-            if (haversineMeters(lat, lon, coords[i].first, coords[i].second) <= maxMeters) return true
+        for (pt in coords) {
+            if (abs(pt.first - lat) > 0.015 || abs(pt.second - lon) > 0.015) continue
+            if (haversineMeters(lat, lon, pt.first, pt.second) <= maxMeters) return true
         }
         return false
     }

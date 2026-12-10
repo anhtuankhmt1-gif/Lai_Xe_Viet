@@ -84,6 +84,8 @@ data class AppSettings(
     val gpsSpeedOffsetKmh: Int = 0,
     val saveTripHistory: Boolean = true,
     val showFloatingAiBubble: Boolean = true,
+    val wakeWordEnabled: Boolean = false,
+    val wakeWordPhrase: String = "Chào Lái Xe",
     // Android Auto & Lớp phụ
     val allowAndroidAuto: Boolean = true,
     val alertSideRight: Boolean = false,
@@ -124,6 +126,8 @@ object SettingsStore {
             gpsSpeedOffsetKmh = p.getInt("gpsSpeedOffsetKmh", def.gpsSpeedOffsetKmh),
             saveTripHistory = p.getBoolean("saveTripHistory", def.saveTripHistory),
             showFloatingAiBubble = p.getBoolean("showFloatingAiBubble", def.showFloatingAiBubble),
+            wakeWordEnabled = p.getBoolean("wakeWordEnabled", def.wakeWordEnabled),
+            wakeWordPhrase = p.getString("wakeWordPhrase", def.wakeWordPhrase) ?: def.wakeWordPhrase,
             allowAndroidAuto = p.getBoolean("allowAndroidAuto", def.allowAndroidAuto),
             alertSideRight = p.getBoolean("alertSideRight", def.alertSideRight),
             showEvStations = p.getBoolean("showEvStations", def.showEvStations),
@@ -161,6 +165,8 @@ object SettingsStore {
             putInt("gpsSpeedOffsetKmh", settings.gpsSpeedOffsetKmh)
             putBoolean("saveTripHistory", settings.saveTripHistory)
             putBoolean("showFloatingAiBubble", settings.showFloatingAiBubble)
+            putBoolean("wakeWordEnabled", settings.wakeWordEnabled)
+            putString("wakeWordPhrase", settings.wakeWordPhrase)
             putBoolean("allowAndroidAuto", settings.allowAndroidAuto)
             putBoolean("alertSideRight", settings.alertSideRight)
             putBoolean("showEvStations", settings.showEvStations)
