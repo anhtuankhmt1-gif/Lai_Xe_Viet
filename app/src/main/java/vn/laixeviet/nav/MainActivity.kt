@@ -1255,8 +1255,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 selectedRouteIndex = 0
                                 simIndex = 0
                                 isOffRoute = false
-                                enterNavigationState()
-                                speakIfAllowed("Bắt đầu dẫn đường tới ${place.name}", isAlert = false, utteranceId = "nav")
+                                isNavigating = false
+                                isFollowGps = false
+                                mapRef?.let { map ->
+                                    val b = LatLngBounds.Builder()
+                                    fetched[0].coordinates.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
+                                    map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
+                                }
+                                speakIfAllowed("Đã tìm thấy ${fetched.size} tuyến đường tới ${place.name}. Hãy chọn tuyến và bấm bắt đầu.", isAlert = false, utteranceId = "nav")
                                 val osmPts = RoutingClient.fetchOverpassSafetyPoints((carLat + place.lat) / 2, (carLon + place.lon) / 2)
                                 if (osmPts.isNotEmpty()) safetyPoints = (safetyPoints + osmPts).distinctBy { it.id }
                             }
@@ -1279,8 +1285,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     selectedRouteIndex = 0
                                     simIndex = 0
                                     isOffRoute = false
-                                    enterNavigationState()
-                                    speakIfAllowed("Bắt đầu dẫn đường tới điểm đã ghim", isAlert = false, utteranceId = "pin")
+                                    isNavigating = false
+                                    isFollowGps = false
+                                    mapRef?.let { map ->
+                                        val b = LatLngBounds.Builder()
+                                        fetched[0].coordinates.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
+                                        map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
+                                    }
+                                    speakIfAllowed("Đã tìm thấy tuyến đường đến điểm đã ghim", isAlert = false, utteranceId = "pin")
                                 }
                             }
                         }
@@ -1297,7 +1309,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
                             }
                         },
-                        onStopNavigationMode = { isNavigating = false; routes = emptyList(); isSimulating = false; speedKmh = 0 },
+                        onStopNavigationMode = { isNavigating = false; isSimulating = false; speedKmh = 0 },
+                        onEndNavigationMode = { isNavigating = false; routes = emptyList(); isSimulating = false; speedKmh = 0 },
                         onStartVoiceCommand = { startVoiceRecognition() },
                         onSubmitAiCommand = { cmdText -> handleAiCommandText(cmdText) },
                         onDismissAiBanner = { aiReplyBanner = null },
@@ -1691,36 +1704,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val size = 180
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val cx = size / 2f
-        val cy = size / 2f + 10f
-        val bodyCol = android.graphics.Color.parseColor(vehicleColor.hexColor)
+        val cy = size / 2f
 
-        // Bright forward directional arrow pointing UP (car heading)
-        val arrowPath = Path().apply {
-            moveTo(cx, 6f)
-            lineTo(cx + 26f, 46f)
-            lineTo(cx, 36f)
-            lineTo(cx - 26f, 46f)
-            close()
-        }
-        paint.color = android.graphics.Color.WHITE
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 6f
-        canvas.drawPath(arrowPath, paint)
-        paint.style = Paint.Style.FILL
-        paint.color = bodyCol
-        canvas.drawPath(arrowPath, paint)
-
-        // Circular navigation badge
-        paint.color = android.graphics.Color.WHITE
-        canvas.drawCircle(cx, cy, 56f, paint)
-        paint.color = bodyCol
-        canvas.drawCircle(cx, cy, 51f, paint)
-        paint.color = android.graphics.Color.parseColor("#0F172A")
-        canvas.drawCircle(cx, cy, 45f, paint)
-
-        // Draw uploaded SVG vector drawable inside the badge
         val resId = when (style) {
             VehicleIconStyle.CAR_BLUE -> R.drawable.ic_veh_con
             VehicleIconStyle.SUV_WHITE -> R.drawable.ic_veh_suv
@@ -1731,12 +1717,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             VehicleIconStyle.MOTORBIKE -> R.drawable.ic_veh_may
         }
         ContextCompat.getDrawable(this, resId)?.let { d ->
-            val w = 78
-            val h = 49
+            val w = 156
+            val h = 98
             val left = (cx - w / 2f).toInt()
             val top = (cy - h / 2f).toInt()
+            canvas.save()
+            canvas.rotate(-90f, cx, cy)
             d.setBounds(left, top, left + w, top + h)
             d.draw(canvas)
+            canvas.restore()
         }
         return bmp
     }

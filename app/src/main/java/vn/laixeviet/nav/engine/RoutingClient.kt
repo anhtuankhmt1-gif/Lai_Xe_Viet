@@ -443,8 +443,17 @@ object RoutingClient {
         }
 
         for (ep in endpoints) {
-            val res = queryOsrmUrl(ep, destName, toLat, toLon)
-            if (res.isNotEmpty()) return@withContext res
+            val res = queryOsrmUrl(ep, destName, toLat, toLon).toMutableList()
+            if (res.isNotEmpty()) {
+                if (res.size == 1 && !avoidMotorways) {
+                    val altUrl = "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&exclude=motorway"
+                    val alt = queryOsrmUrl(altUrl, destName, toLat, toLon).firstOrNull()
+                    if (alt != null && kotlin.math.abs(alt.totalDistanceMeters - res[0].totalDistanceMeters) > 500) {
+                        res.add(alt.copy(routeLabel = "Tuyến thay thế (Tránh cao tốc)"))
+                    }
+                }
+                return@withContext res
+            }
         }
 
         val totalDist = haversineMeters(fromLat, fromLon, toLat, toLon).roundToInt().coerceAtLeast(500)
