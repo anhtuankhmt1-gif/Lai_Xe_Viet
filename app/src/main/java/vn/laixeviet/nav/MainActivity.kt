@@ -150,9 +150,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     """.trimIndent()
 
+    private var onPermissionGrantedCallback: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {}
+    ) { grants ->
+        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ) {
+            onPermissionGrantedCallback?.invoke()
+        }
+    }
 
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -234,6 +241,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var simSpeedKmh by remember { mutableIntStateOf(58) }
             var simIndex by remember { mutableIntStateOf(0) }
             var isFollowGps by remember { mutableStateOf(true) }
+            var isNorthUp by remember { mutableStateOf(false) }
+            var hasLocationPerm by remember {
+                mutableStateOf(
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                )
+            }
+            SideEffect {
+                onPermissionGrantedCallback = { hasLocationPerm = true }
+            }
             var isRerouting by remember { mutableStateOf(false) }
             var lastRerouteMs by remember { mutableLongStateOf(0L) }
             var lastSpeedWarnMs by remember { mutableLongStateOf(0L) }
@@ -263,7 +280,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var autoStartedBubble by remember { mutableStateOf(false) }
             var isSearching by remember { mutableStateOf(false) }
             var appliedStyleMode by remember { mutableStateOf(MapStyleMode.LIGHT_3D) }
-            var mapZoomLevel by remember { mutableDoubleStateOf(16.0) }
+            var mapZoomLevel by remember { mutableDoubleStateOf(15.8) }
             var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
             var mapViewRef by remember { mutableStateOf<MapView?>(null) }
             var spokenAlertId by remember { mutableStateOf<String?>(null) }
@@ -339,8 +356,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun forwardLookTarget(lat: Double, lon: Double, bearingDeg: Double, zoom: Double, is3d: Boolean): LatLng {
-                val baseMeters = if (is3d) 145.0 else 110.0
-                val distMeters = (baseMeters * Math.pow(2.0, 17.0 - zoom)).coerceIn(25.0, 2200.0)
+                val baseMeters = if (is3d) 280.0 else 210.0
+                val distMeters = (baseMeters * Math.pow(2.0, 16.0 - zoom)).coerceIn(30.0, 2600.0)
                 val rad = Math.toRadians(bearingDeg)
                 val dLat = (distMeters * Math.cos(rad)) / 111320.0
                 val dLon = (distMeters * Math.sin(rad)) / (111320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.2))
@@ -363,7 +380,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun enterNavigationState() {
                 isNavigating = true
                 isFollowGps = true
-                val targetZ = RoutingClient.smartZoomForSpeed(speedKmh).coerceAtLeast(17.8)
+                val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                 mapZoomLevel = targetZ
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
@@ -680,24 +697,37 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            DisposableEffect(isNavigating, isSimulating, settings.rerouteSensitivity, settings.gpsSpeedOffsetKmh, settings.speedWarningMargin) {
+            DisposableEffect(hasLocationPerm, isNavigating, isSimulating, settings.rerouteSensitivity, settings.gpsSpeedOffsetKmh, settings.speedWarningMargin) {
                 val client = fusedLocationClient
-                val hasFine = ContextCompat.checkSelfPermission(
-                    this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION
-                ) == PackageManager.PERMISSION_GRANTED
+                val hasLoc = hasLocationPerm ||
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+                fun applyGpsLocation(loc: android.location.Location) {
+                    if (isSimulating) return
+                    val routeForSnap = activeRoute
+                    val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
+                        RoutingClient.snapToRoute(loc.latitude, loc.longitude, routeForSnap.coordinates)
+                    } else {
+                        loc.latitude to loc.longitude
+                    }
+                    val jumpMeters = RoutingClient.haversineMeters(carLat, carLon, snappedLat, snappedLon)
+                    targetGpsLat = snappedLat
+                    targetGpsLon = snappedLon
+                    if (jumpMeters > 150.0) {
+                        carLat = snappedLat
+                        carLon = snappedLon
+                    }
+                    if (loc.hasBearing()) targetGpsBearing = loc.bearing.toDouble()
+                }
 
                 val callback = object : LocationCallback() {
                     override fun onLocationResult(result: LocationResult) {
                         if (isSimulating) return
                         val loc = result.lastLocation ?: return
+                        applyGpsLocation(loc)
                         val routeForSnap = activeRoute
-                        val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
-                            RoutingClient.snapToRoute(loc.latitude, loc.longitude, routeForSnap.coordinates)
-                        } else {
-                            loc.latitude to loc.longitude
-                        }
-                        targetGpsLat = snappedLat
-                        targetGpsLon = snappedLon
+                        val (snappedLat, snappedLon) = targetGpsLat to targetGpsLon
                         if (loc.hasBearing()) targetGpsBearing = loc.bearing.toDouble()
                         if (loc.hasSpeed()) {
                             val gpsSpeed = (loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh
@@ -742,11 +772,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
 
-                if (!isSimulating && hasFine && client != null) {
+                if (!isSimulating && hasLoc && client != null) {
                     @SuppressLint("MissingPermission")
                     fun startUpdates() {
                         runCatching {
-                            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L).build()
+                            client.lastLocation.addOnSuccessListener { loc ->
+                                if (loc != null) applyGpsLocation(loc)
+                            }
+                            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { loc ->
+                                if (loc != null) applyGpsLocation(loc)
+                            }
+                            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+                                .setMinUpdateIntervalMillis(500L)
+                                .build()
                             client.requestLocationUpdates(req, callback, Looper.getMainLooper())
                         }
                     }
@@ -768,11 +806,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     )
                 }
                 if (follow) {
+                    val camBearing = if (isNorthUp) 0.0 else bearing
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(
                             CameraPosition.Builder()
-                                .target(forwardLookTarget(lat, lon, bearing, mapZoomLevel, settings.is3dPerspective))
-                                .bearing(bearing)
+                                .target(forwardLookTarget(lat, lon, camBearing, mapZoomLevel, settings.is3dPerspective))
+                                .bearing(camBearing)
                                 .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
                                 .zoom(mapZoomLevel)
                                 .build()
@@ -1115,6 +1154,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 map.setMinZoomPreference(4.0)
                                 map.setMaxZoomPreference(21.0)
                                 map.uiSettings.isCompassEnabled = false
+                                map.uiSettings.isLogoEnabled = false
+                                map.uiSettings.isAttributionEnabled = false
                                 map.uiSettings.isZoomGesturesEnabled = true
                                 map.uiSettings.isTiltGesturesEnabled = true
                                 map.uiSettings.isRotateGesturesEnabled = true
@@ -1183,7 +1224,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         searchResults = searchResults,
                         recentSearches = recentSearches,
                         isSearching = isSearching,
-                        learnedCount = learnedPoints.size
+                        learnedCount = learnedPoints.size,
+                        isNorthUp = isNorthUp
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -1267,19 +1309,46 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         onToggleHud = { isHudMode = !isHudMode },
                         onToggleFollowGps = {
                         isFollowGps = true
+                        isNorthUp = false
                         manualZoomUntilMs = 0L
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh).coerceAtLeast(17.5)
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                         mapZoomLevel = targetZ
-                        syncCarAndCamera(smoothLat, smoothLon, carBearing, true)
+                        @SuppressLint("MissingPermission")
+                        val hasLoc = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        if (!isSimulating && hasLoc) {
+                            runCatching {
+                                fusedLocationClient?.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)?.addOnSuccessListener { loc ->
+                                    if (loc != null) {
+                                        carLat = loc.latitude
+                                        carLon = loc.longitude
+                                        targetGpsLat = loc.latitude
+                                        targetGpsLon = loc.longitude
+                                        if (loc.hasBearing()) {
+                                            carBearing = loc.bearing.toDouble()
+                                            targetGpsBearing = carBearing
+                                        }
+                                        syncCarAndCamera(loc.latitude, loc.longitude, carBearing, true)
+                                    }
+                                }
+                            }
+                        }
+                        syncCarAndCamera(carLat, carLon, carBearing, true)
                     },
                         onResetNorth = {
-                        carBearing = 0.0
+                        isNorthUp = !isNorthUp
+                        val targetBearing = if (isNorthUp) 0.0 else carBearing
                         mapRef?.let { map ->
                             map.animateCamera(
                                 CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder(map.cameraPosition).bearing(0.0).build()
+                                    CameraPosition.Builder()
+                                        .target(forwardLookTarget(carLat, carLon, targetBearing, mapZoomLevel, settings.is3dPerspective))
+                                        .bearing(targetBearing)
+                                        .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                                        .zoom(mapZoomLevel)
+                                        .build()
                                 ),
-                                300
+                                280
                             )
                         }
                     },
@@ -1619,100 +1688,58 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun buildVehicleBitmap(style: VehicleIconStyle, vehicleColor: VehicleColor): Bitmap {
-        val size = 160
+        val size = 180
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val cx = size / 2f
-        val cy = size / 2f
+        val cy = size / 2f + 10f
         val bodyCol = android.graphics.Color.parseColor(vehicleColor.hexColor)
-        val outlineCol = if (vehicleColor == VehicleColor.WHITE)
-            android.graphics.Color.parseColor("#334155")
-        else
-            android.graphics.Color.WHITE
 
-        when (style) {
-            VehicleIconStyle.NAV_ARROW -> {
-                val p = Path().apply {
-                    moveTo(cx, 12f)
-                    lineTo(size - 22f, size - 18f)
-                    lineTo(cx, size - 44f)
-                    lineTo(22f, size - 18f)
-                    close()
-                }
-                paint.color = outlineCol
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 10f
-                canvas.drawPath(p, paint)
-                paint.style = Paint.Style.FILL
-                paint.color = bodyCol
-                canvas.drawPath(p, paint)
-            }
-            VehicleIconStyle.MOTORBIKE -> {
-                paint.color = android.graphics.Color.parseColor("#0F172A")
-                canvas.drawRoundRect(RectF(cx - 12f, 16f, cx + 12f, size - 16f), 12f, 12f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - 16f, 38f, cx + 16f, size - 36f), 12f, 12f, paint)
-                paint.color = android.graphics.Color.parseColor("#38BDF8")
-                canvas.drawCircle(cx, cy - 4f, 14f, paint)
-                paint.color = android.graphics.Color.parseColor("#FEF08A")
-                canvas.drawCircle(cx, 22f, 6f, paint)
-            }
-            VehicleIconStyle.TRUCK -> {
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - 34f, 12f, cx + 34f, size - 12f), 14f, 14f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - 29f, 17f, cx + 29f, 58f), 10f, 10f, paint)
-                paint.color = android.graphics.Color.parseColor("#CBD5E1")
-                canvas.drawRoundRect(RectF(cx - 30f, 63f, cx + 30f, size - 17f), 8f, 8f, paint)
-                paint.color = android.graphics.Color.parseColor("#0F172A")
-                canvas.drawRoundRect(RectF(cx - 22f, 22f, cx + 22f, 38f), 5f, 5f, paint)
-            }
-            VehicleIconStyle.PICKUP -> {
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - 34f, 14f, cx + 34f, size - 14f), 18f, 18f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - 29f, 19f, cx + 29f, size - 19f), 14f, 14f, paint)
-                // Cabin windshield
-                paint.color = android.graphics.Color.parseColor("#0F172A")
-                canvas.drawRoundRect(RectF(cx - 22f, 40f, cx + 22f, 70f), 8f, 8f, paint)
-                // Open cargo bed
-                paint.color = android.graphics.Color.parseColor("#334155")
-                canvas.drawRoundRect(RectF(cx - 22f, 86f, cx + 22f, size - 25f), 6f, 6f, paint)
-                // Headlights & Taillights
-                paint.color = android.graphics.Color.parseColor("#FEF08A")
-                canvas.drawCircle(cx - 18f, 24f, 5f, paint)
-                canvas.drawCircle(cx + 18f, 24f, 5f, paint)
-                paint.color = android.graphics.Color.parseColor("#EF4444")
-                canvas.drawRect(cx - 22f, size - 23f, cx + 22f, size - 19f, paint)
-            }
-            VehicleIconStyle.SUV_WHITE, VehicleIconStyle.CAR_BLUE -> {
-                val w = if (style == VehicleIconStyle.SUV_WHITE) 34f else 31f
-                // Side mirrors
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w - 6f, 46f, cx + w + 6f, 58f), 4f, 4f, paint)
-                // Outline
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, size - 14f), 22f, 22f, paint)
-                // Car body
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, size - 18f), 18f, 18f, paint)
-                // Panoramic windshield & roof glass
-                paint.color = android.graphics.Color.parseColor("#0F172A")
-                canvas.drawRoundRect(RectF(cx - w + 9f, 42f, cx + w - 9f, 108f), 12f, 12f, paint)
-                // Taillight bar
-                paint.color = android.graphics.Color.parseColor("#EF4444")
-                canvas.drawRoundRect(RectF(cx - w + 9f, size - 25f, cx + w - 9f, size - 20f), 3f, 3f, paint)
-                // Headlights
-                paint.color = android.graphics.Color.parseColor("#FEF08A")
-                canvas.drawCircle(cx - w + 12f, 24f, 5f, paint)
-                canvas.drawCircle(cx + w - 12f, 24f, 5f, paint)
-            }
+        // Bright forward directional arrow pointing UP (car heading)
+        val arrowPath = Path().apply {
+            moveTo(cx, 6f)
+            lineTo(cx + 26f, 46f)
+            lineTo(cx, 36f)
+            lineTo(cx - 26f, 46f)
+            close()
+        }
+        paint.color = android.graphics.Color.WHITE
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 6f
+        canvas.drawPath(arrowPath, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = bodyCol
+        canvas.drawPath(arrowPath, paint)
+
+        // Circular navigation badge
+        paint.color = android.graphics.Color.WHITE
+        canvas.drawCircle(cx, cy, 56f, paint)
+        paint.color = bodyCol
+        canvas.drawCircle(cx, cy, 51f, paint)
+        paint.color = android.graphics.Color.parseColor("#0F172A")
+        canvas.drawCircle(cx, cy, 45f, paint)
+
+        // Draw uploaded SVG vector drawable inside the badge
+        val resId = when (style) {
+            VehicleIconStyle.CAR_BLUE -> R.drawable.ic_veh_con
+            VehicleIconStyle.SUV_WHITE -> R.drawable.ic_veh_suv
+            VehicleIconStyle.PICKUP -> R.drawable.ic_veh_bantai
+            VehicleIconStyle.TRUCK_LIGHT -> R.drawable.ic_veh_tainhe
+            VehicleIconStyle.TRUCK -> R.drawable.ic_veh_tai
+            VehicleIconStyle.TRUCK_CONT -> R.drawable.ic_veh_cont
+            VehicleIconStyle.MOTORBIKE -> R.drawable.ic_veh_may
+        }
+        ContextCompat.getDrawable(this, resId)?.let { d ->
+            val w = 78
+            val h = 49
+            val left = (cx - w / 2f).toInt()
+            val top = (cy - h / 2f).toInt()
+            d.setBounds(left, top, left + w, top + h)
+            d.draw(canvas)
         }
         return bmp
     }
-
-    private fun emptyFeatureCollection(): String = """{"type":"FeatureCollection","features":[]}"""
 
     private fun buildFeatureCollection(coords: List<Pair<Double, Double>>): String {
         val features = coords.joinToString(",") { (lat, lon) ->

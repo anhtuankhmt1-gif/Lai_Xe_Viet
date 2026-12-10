@@ -1,6 +1,12 @@
 package vn.laixeviet.nav.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import vn.laixeviet.nav.R
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -110,7 +116,8 @@ data class CockpitUiState(
     val searchResults: List<SearchPlace>,
     val recentSearches: List<SearchPlace>,
     val isSearching: Boolean,
-    val learnedCount: Int = 0
+    val learnedCount: Int = 0,
+    val isNorthUp: Boolean = false
 )
 
 class CockpitCallbacks(
@@ -210,6 +217,7 @@ fun CockpitOverlay(
             CockpitRightControls(
                 carBearing = state.carBearing,
                 isFollowGps = state.isFollowGps,
+                isNorthUp = state.isNorthUp,
                 cb = cb,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
@@ -676,6 +684,7 @@ private fun CockpitAlertBanners(
 private fun CockpitRightControls(
     carBearing: Double,
     isFollowGps: Boolean,
+    isNorthUp: Boolean,
     cb: CockpitCallbacks,
     modifier: Modifier = Modifier
 ) {
@@ -688,30 +697,47 @@ private fun CockpitRightControls(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(36.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomIn() },
+            modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomIn() },
             contentAlignment = Alignment.Center
-        ) { Text("+", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("+", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
         Box(
-            modifier = Modifier.size(36.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomOut() },
+            modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomOut() },
             contentAlignment = Alignment.Center
-        ) { Text("−", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("−", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
         Box(
-            modifier = Modifier.size(36.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onResetNorth() },
+            modifier = Modifier
+                .size(38.dp)
+                .background(if (isNorthUp) Color(0xFF0284C7) else Color(0xFF1E293B), CircleShape)
+                .border(1.dp, if (isNorthUp) Color(0xFF38BDF8) else Color.Transparent, CircleShape)
+                .clickable { cb.onResetNorth() },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "🧭",
-                fontSize = 15.sp,
-                modifier = Modifier.graphicsLayer { rotationZ = -carBearing.toFloat() }
+                fontSize = 16.sp,
+                modifier = Modifier.graphicsLayer { rotationZ = if (isNorthUp) 0f else -carBearing.toFloat() }
             )
         }
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(38.dp)
                 .background(if (isFollowGps) Color(0xFF2563EB) else Color(0xFF1E293B), CircleShape)
                 .clickable { cb.onToggleFollowGps() },
             contentAlignment = Alignment.Center
-        ) { Text("📍", fontSize = 14.sp) }
+        ) {
+            Canvas(modifier = Modifier.size(20.dp)) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val r = size.minDimension * 0.32f
+                val stroke = Stroke(width = 2.dp.toPx())
+                drawCircle(color = Color.White, radius = r, center = c, style = stroke)
+                drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = c)
+                val len = size.minDimension * 0.16f
+                drawLine(Color.White, Offset(c.x, c.y - r - len), Offset(c.x, c.y - r + 1f), strokeWidth = 2.dp.toPx())
+                drawLine(Color.White, Offset(c.x, c.y + r - 1f), Offset(c.x, c.y + r + len), strokeWidth = 2.dp.toPx())
+                drawLine(Color.White, Offset(c.x - r - len, c.y), Offset(c.x - r + 1f, c.y), strokeWidth = 2.dp.toPx())
+                drawLine(Color.White, Offset(c.x + r - 1f, c.y), Offset(c.x + r + len, c.y), strokeWidth = 2.dp.toPx())
+            }
+        }
     }
 }
 
@@ -1589,13 +1615,29 @@ private fun SettingsNavTabContent(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         VehicleIconStyle.entries.forEach { vs ->
-            Box(
+            val resId = when (vs) {
+                VehicleIconStyle.CAR_BLUE -> R.drawable.ic_veh_con
+                VehicleIconStyle.SUV_WHITE -> R.drawable.ic_veh_suv
+                VehicleIconStyle.PICKUP -> R.drawable.ic_veh_bantai
+                VehicleIconStyle.TRUCK_LIGHT -> R.drawable.ic_veh_tainhe
+                VehicleIconStyle.TRUCK -> R.drawable.ic_veh_tai
+                VehicleIconStyle.TRUCK_CONT -> R.drawable.ic_veh_cont
+                VehicleIconStyle.MOTORBIKE -> R.drawable.ic_veh_may
+            }
+            Column(
                 modifier = Modifier
-                    .background(if (settings.vehicleIconStyle == vs) Color(0xFF2563EB) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                    .background(if (settings.vehicleIconStyle == vs) Color(0xFF1E3A8A) else Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                    .border(1.5.dp, if (settings.vehicleIconStyle == vs) Color(0xFF38BDF8) else Color(0xFF334155), RoundedCornerShape(10.dp))
                     .clickable { cb.onUpdateSettings(settings.copy(vehicleIconStyle = vs)) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("${vs.emoji} ${vs.label}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Image(
+                    painter = painterResource(id = resId),
+                    contentDescription = vs.label,
+                    modifier = Modifier.width(46.dp).height(28.dp)
+                )
+                Text(vs.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1769,6 +1811,7 @@ private fun SettingsUpdateTabContent(
         Text("Phiên bản: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color.White, fontSize = 12.sp)
         Text("Gói ứng dụng: ${BuildConfig.APPLICATION_ID}", color = Color(0xFF94A3B8), fontSize = 11.sp)
         Text("Nguồn cập nhật: GitHub Releases (OTA qua mạng)", color = Color(0xFF34D399), fontSize = 11.sp)
+        Text("Nền bản đồ: MapLibre Native SDK & OpenStreetMap", color = Color(0xFF94A3B8), fontSize = 11.sp)
     }
 
     Column(

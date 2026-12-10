@@ -21,13 +21,14 @@ enum class VehicleType(val label: String, val speedOffsetKmh: Int) {
     TRUCK_HEAVY("Tải nặng / Cont", -20)
 }
 
-enum class VehicleIconStyle(val label: String, val emoji: String) {
-    CAR_BLUE("Sedan", "🚗"),
-    SUV_WHITE("SUV", "🚙"),
-    PICKUP("Bán tải", "🛻"),
-    TRUCK("Xe tải", "🚚"),
-    MOTORBIKE("Xe máy", "🏍️"),
-    NAV_ARROW("Mũi tên", "➤")
+enum class VehicleIconStyle(val label: String, val drawableName: String) {
+    CAR_BLUE("Xe con", "ic_veh_con"),
+    SUV_WHITE("Xe SUV", "ic_veh_suv"),
+    PICKUP("Bán tải", "ic_veh_bantai"),
+    TRUCK_LIGHT("Tải nhẹ", "ic_veh_tainhe"),
+    TRUCK("Xe tải", "ic_veh_tai"),
+    TRUCK_CONT("Xe Cont", "ic_veh_cont"),
+    MOTORBIKE("Xe máy", "ic_veh_may")
 }
 
 enum class VehicleIconSize(val label: String, val scale: Float) {
