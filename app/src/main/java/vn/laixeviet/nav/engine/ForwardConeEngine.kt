@@ -24,10 +24,10 @@ data class ConeAlert(val point: SafetyPoint, val distanceMeters: Int)
 
 object ForwardConeEngine {
     fun ttcRangeMeters(speedKmh: Int): Double = when {
-        speedKmh < 40 -> 250.0
-        speedKmh <= 60 -> 450.0
-        speedKmh <= 80 -> 700.0
-        else -> 1200.0
+        speedKmh < 40 -> 400.0
+        speedKmh <= 60 -> 600.0
+        speedKmh <= 80 -> 900.0
+        else -> 1300.0
     }
 
     fun scan(
@@ -35,17 +35,35 @@ object ForwardConeEngine {
         carLon: Double,
         carBearingDeg: Double,
         speedKmh: Int,
-        points: List<SafetyPoint>
+        points: List<SafetyPoint>,
+        routeCoords: List<Pair<Double, Double>> = emptyList()
     ): List<ConeAlert> {
         val maxDist = ttcRangeMeters(speedKmh)
         return points.mapNotNull { pt ->
             val dist = haversineMeters(carLat, carLon, pt.lat, pt.lon)
             if (dist > maxDist) return@mapNotNull null
             val bearingToPt = bearingDegrees(carLat, carLon, pt.lat, pt.lon)
-            val inCone = angleDiff(carBearingDeg, bearingToPt) <= 28.0
-            val sameDir = pt.bearingDeg == 0.0 || angleDiff(carBearingDeg, pt.bearingDeg) <= 60.0
-            if (inCone && sameDir) ConeAlert(pt, dist.roundToInt()) else null
+            val diffToPt = angleDiff(carBearingDeg, bearingToPt)
+            val sameDir = pt.bearingDeg == 0.0 || angleDiff(carBearingDeg, pt.bearingDeg) <= 55.0
+            if (!sameDir) return@mapNotNull null
+
+            val onActiveRoute = routeCoords.isNotEmpty() && isNearRoute(pt.lat, pt.lon, routeCoords, 45.0)
+            val inCone = if (onActiveRoute) diffToPt <= 65.0 else diffToPt <= 38.0
+            if (inCone) ConeAlert(pt, dist.roundToInt()) else null
         }.sortedBy { it.distanceMeters }.take(3)
+    }
+
+    private fun isNearRoute(
+        lat: Double,
+        lon: Double,
+        coords: List<Pair<Double, Double>>,
+        maxMeters: Double
+    ): Boolean {
+        val step = (coords.size / 180).coerceAtLeast(1)
+        for (i in coords.indices step step) {
+            if (haversineMeters(lat, lon, coords[i].first, coords[i].second) <= maxMeters) return true
+        }
+        return false
     }
 
     private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

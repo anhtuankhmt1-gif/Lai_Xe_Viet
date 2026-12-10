@@ -17,6 +17,14 @@ enum class VehicleType(val label: String, val speedOffsetKmh: Int) {
     TRUCK_HEAVY("Tải nặng / Cont", -20)
 }
 
+enum class VehicleIconStyle(val label: String, val emoji: String) {
+    CAR_BLUE("Sedan", "🚙"),
+    SUV_WHITE("SUV", "🚗"),
+    TRUCK("Xe tải", "🚚"),
+    MOTORBIKE("Xe máy", "🏍️"),
+    NAV_ARROW("Mũi tên", "➤")
+}
+
 enum class MapStyleMode(val label: String) {
     LIGHT_3D("3D Sáng"),
     DARK_NIGHT("Ban đêm"),
@@ -27,6 +35,7 @@ data class AppSettings(
     // Cài đặt bản đồ
     val mapStyleMode: MapStyleMode = MapStyleMode.LIGHT_3D,
     val is3dPerspective: Boolean = true,
+    val vehicleIconStyle: VehicleIconStyle = VehicleIconStyle.CAR_BLUE,
     val offlineModeEnabled: Boolean = false,
     val autoCacheRouteTiles: Boolean = true,
     // Cài đặt cảnh báo

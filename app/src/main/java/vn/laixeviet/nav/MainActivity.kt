@@ -48,7 +48,13 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -309,22 +315,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun enterNavigationState() {
                 isNavigating = true
                 isFollowGps = true
+                val targetZ = RoutingClient.smartZoomForSpeed(speedKmh).coerceAtLeast(17.8)
+                mapZoomLevel = targetZ
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(mapZoomLevel).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
+                        CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(targetZ).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
                     )
                 )
             }
 
-            val cameraAlerts = remember(smoothLat, smoothLon, safetyPoints, settings.showCameraLayer) {
+            val cameraAlerts = remember(smoothLat, smoothLon, carBearing, speedKmh, safetyPoints, activeRoute, settings.showCameraLayer) {
                 if (!settings.showCameraLayer) emptyList()
-                else safetyPoints
-                    .mapNotNull { pt ->
-                        val d = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon).toInt()
-                        if (d <= 2000) ConeAlert(pt, d) else null
-                    }
-                    .sortedBy { it.distanceMeters }
-                    .take(2)
+                else ForwardConeEngine.scan(
+                    carLat = smoothLat,
+                    carLon = smoothLon,
+                    carBearingDeg = carBearing,
+                    speedKmh = speedKmh,
+                    points = safetyPoints,
+                    routeCoords = activeRoute?.coordinates.orEmpty()
+                ).take(2)
             }
 
             val nearestToll = remember(smoothLat, smoothLon, settings.showTollAlerts) {
@@ -551,7 +560,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 FloatingBubbleState.alertLine = if (top != null) {
                     "${top.point.title.take(18)} · ${top.distanceMeters}m"
                 } else {
-                    "Cự ly ≥ ${safeDistanceMeters}m"
+                    currentRoadName
                 }
                 isFloatingBubbleActive = FloatingBubbleState.isRunning
             }
@@ -576,7 +585,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (first != null && first.distanceMeters <= 800 && spokenAlertId != first.point.id) {
                     spokenAlertId = first.point.id
                     playAlertDing()
-                    speakIfAllowed("Phía trước ${first.distanceMeters} mét có ${first.point.title}", isAlert = true, utteranceId = "cam")
+                    speakIfAllowed(buildConciseVoiceAlert(first.point), isAlert = true, utteranceId = "cam")
                 }
             }
 
@@ -585,7 +594,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (tollPair.second <= 1200 && spokenTollId != tollPair.first.id) {
                     spokenTollId = tollPair.first.id
                     playAlertDing()
-                    speakIfAllowed("Phía trước ${tollPair.second} mét có ${tollPair.first.name}", isAlert = true, utteranceId = "toll")
+                    speakIfAllowed("Phía trước có ${tollPair.first.name}", isAlert = true, utteranceId = "toll")
                 }
             }
 
@@ -788,8 +797,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(smoothLat, smoothLon, mapRef) {
+            LaunchedEffect(smoothLat, smoothLon, carBearing, mapRef) {
                 mapRef?.getStyle { style ->
+                    style.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
+                        buildFeatureCollection(listOf(smoothLat to smoothLon))
+                    )
+                    style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                        PropertyFactory.iconRotate(carBearing.toFloat())
+                    )
+                }
+            }
+
+            LaunchedEffect(settings.vehicleIconStyle, mapRef) {
+                mapRef?.getStyle { style ->
+                    style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle))
                 }
             }
 
@@ -884,17 +905,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 style.addLayer(LineLayer("traffic-red-layer", "traffic-red-source").withProperties(
                     PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
+                style.addImage("icon-cam-phat-nguoi", buildSafetyIconBitmap(SafetyCategory.CAMERA_PHAT_NGUOI))
+                style.addImage("icon-cam-toc-do", buildSafetyIconBitmap(SafetyCategory.CAMERA_TOC_DO))
+                style.addImage("icon-cam-den-do", buildSafetyIconBitmap(SafetyCategory.CAMERA_DEN_DO))
+                style.addImage("icon-cam-gt", buildSafetyIconBitmap(SafetyCategory.CAMERA_GIAO_THONG))
+                style.addImage("icon-bien-bao", buildSafetyIconBitmap(SafetyCategory.BIEN_BAO))
                 listOf(
-                    Triple("cam-phat-nguoi-src", "cam-phat-nguoi-layer", "#EF4444"),
-                    Triple("cam-toc-do-src", "cam-toc-do-layer", "#F97316"),
-                    Triple("cam-den-do-src", "cam-den-do-layer", "#E11D48"),
-                    Triple("cam-gt-src", "cam-gt-layer", "#8B5CF6"),
-                    Triple("bien-bao-src", "bien-bao-layer", "#FACC15")
-                ).forEach { (srcId, layerId, hex) ->
+                    Triple("cam-phat-nguoi-src", "cam-phat-nguoi-layer", "icon-cam-phat-nguoi"),
+                    Triple("cam-toc-do-src", "cam-toc-do-layer", "icon-cam-toc-do"),
+                    Triple("cam-den-do-src", "cam-den-do-layer", "icon-cam-den-do"),
+                    Triple("cam-gt-src", "cam-gt-layer", "icon-cam-gt"),
+                    Triple("bien-bao-src", "bien-bao-layer", "icon-bien-bao")
+                ).forEach { (srcId, layerId, iconId) ->
                     style.addSource(GeoJsonSource(srcId, emptyFeatureCollection()))
-                    style.addLayer(CircleLayer(layerId, srcId).withProperties(
-                        PropertyFactory.circleRadius(8f), PropertyFactory.circleColor(hex),
-                        PropertyFactory.circleStrokeWidth(2.5f), PropertyFactory.circleStrokeColor("#FFFFFF")
+                    style.addLayer(SymbolLayer(layerId, srcId).withProperties(
+                        PropertyFactory.iconImage(iconId),
+                        PropertyFactory.iconAllowOverlap(true),
+                        PropertyFactory.iconIgnorePlacement(true),
+                        PropertyFactory.iconSize(0.75f)
                     ))
                 }
                 style.addSource(GeoJsonSource("convoy-source", emptyFeatureCollection()))
@@ -917,10 +945,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.circleRadius(9f), PropertyFactory.circleColor("#9333EA"),
                     PropertyFactory.circleStrokeWidth(2.5f), PropertyFactory.circleStrokeColor("#FFFFFF")
                 ))
+                style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
-                style.addLayer(CircleLayer("car-layer", "car-source").withProperties(
-                    PropertyFactory.circleRadius(10f), PropertyFactory.circleColor("#1D4ED8"),
-                    PropertyFactory.circleStrokeWidth(3f), PropertyFactory.circleStrokeColor("#FFFFFF")
+                style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
+                    PropertyFactory.circleRadius(18f),
+                    PropertyFactory.circleColor("#38BDF8"),
+                    PropertyFactory.circleOpacity(0.22f)
+                ))
+                style.addLayer(SymbolLayer("car-layer", "car-source").withProperties(
+                    PropertyFactory.iconImage("car-icon-img"),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconRotationAlignment("map"),
+                    PropertyFactory.iconRotate(carBearing.toFloat()),
+                    PropertyFactory.iconSize(0.85f)
                 ))
             }
 
@@ -998,7 +1036,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 }
                                 map.cameraPosition = CameraPosition.Builder()
                                     .target(LatLng(defaultLat, defaultLon))
-                                    .zoom(16.0)
+                                    .zoom(17.2)
                                     .tilt(50.0)
                                     .build()
                             }
@@ -1265,6 +1303,168 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 )
             }
         }
+    }
+
+    private fun buildConciseVoiceAlert(pt: SafetyPoint): String {
+        val t = pt.title.lowercase()
+        return when (pt.category) {
+            SafetyCategory.CAMERA_PHAT_NGUOI -> "Phía trước có camera phạt nguội"
+            SafetyCategory.CAMERA_TOC_DO -> if (pt.speedLimitKmh > 0)
+                "Phía trước có camera tốc độ, giới hạn ${pt.speedLimitKmh} ki lô mét trên giờ"
+            else "Phía trước có camera tốc độ"
+            SafetyCategory.CAMERA_DEN_DO -> "Phía trước có camera đèn đỏ"
+            SafetyCategory.CAMERA_GIAO_THONG -> "Phía trước có camera giao thông"
+            SafetyCategory.BIEN_BAO -> when {
+                "hết" in t && "dân cư" in t -> "Sắp hết khu dân cư"
+                "dân cư" in t -> "Sắp vào khu dân cư"
+                "cấm vượt" in t -> "Phía trước có biển cấm vượt"
+                "nguy hiểm" in t || "dốc" in t || "cua" in t -> "Phía trước có đoạn đường nguy hiểm"
+                pt.speedLimitKmh > 0 -> "Phía trước giới hạn ${pt.speedLimitKmh} ki lô mét trên giờ"
+                else -> "Phía trước có ${pt.title}"
+            }
+        }
+    }
+
+    private fun buildSafetyIconBitmap(category: SafetyCategory): Bitmap {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        if (category == SafetyCategory.BIEN_BAO) {
+            val tri = Path().apply {
+                moveTo(cx, 6f)
+                lineTo(size - 6f, size - 8f)
+                lineTo(6f, size - 8f)
+                close()
+            }
+            paint.color = android.graphics.Color.parseColor("#FACC15")
+            paint.style = Paint.Style.FILL
+            canvas.drawPath(tri, paint)
+            paint.color = android.graphics.Color.parseColor("#DC2626")
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 5f
+            canvas.drawPath(tri, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = android.graphics.Color.parseColor("#0F172A")
+            paint.textSize = 28f
+            paint.textAlign = Paint.Align.CENTER
+            paint.isFakeBoldText = true
+            canvas.drawText("!", cx, size - 15f, paint)
+            return bmp
+        }
+
+        val bgHex = when (category) {
+            SafetyCategory.CAMERA_PHAT_NGUOI -> "#DC2626"
+            SafetyCategory.CAMERA_TOC_DO -> "#EA580C"
+            SafetyCategory.CAMERA_DEN_DO -> "#E11D48"
+            SafetyCategory.CAMERA_GIAO_THONG -> "#7C3AED"
+            SafetyCategory.BIEN_BAO -> "#FACC15"
+        }
+        paint.color = android.graphics.Color.WHITE
+        canvas.drawCircle(cx, cy, 29f, paint)
+        paint.color = android.graphics.Color.parseColor(bgHex)
+        canvas.drawCircle(cx, cy, 25f, paint)
+
+        if (category == SafetyCategory.CAMERA_DEN_DO) {
+            paint.color = android.graphics.Color.parseColor("#0F172A")
+            canvas.drawRoundRect(RectF(cx - 8f, 14f, cx + 8f, 50f), 4f, 4f, paint)
+            paint.color = android.graphics.Color.RED
+            canvas.drawCircle(cx, 21f, 3.5f, paint)
+            paint.color = android.graphics.Color.YELLOW
+            canvas.drawCircle(cx, 32f, 3.5f, paint)
+            paint.color = android.graphics.Color.GREEN
+            canvas.drawCircle(cx, 43f, 3.5f, paint)
+        } else {
+            // Camera body + lens
+            paint.color = android.graphics.Color.WHITE
+            canvas.drawRoundRect(RectF(17f, 23f, 41f, 41f), 4f, 4f, paint)
+            val lens = Path().apply {
+                moveTo(41f, 28f)
+                lineTo(49f, 23f)
+                lineTo(49f, 41f)
+                lineTo(41f, 36f)
+                close()
+            }
+            canvas.drawPath(lens, paint)
+            paint.color = android.graphics.Color.parseColor(bgHex)
+            canvas.drawCircle(29f, 32f, 4.5f, paint)
+        }
+        return bmp
+    }
+
+    private fun buildVehicleBitmap(style: VehicleIconStyle): Bitmap {
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        when (style) {
+            VehicleIconStyle.NAV_ARROW -> {
+                val p = Path().apply {
+                    moveTo(cx, 10f)
+                    lineTo(size - 16f, size - 14f)
+                    lineTo(cx, size - 28f)
+                    lineTo(16f, size - 14f)
+                    close()
+                }
+                paint.color = android.graphics.Color.WHITE
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 7f
+                canvas.drawPath(p, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = android.graphics.Color.parseColor("#2563EB")
+                canvas.drawPath(p, paint)
+            }
+            VehicleIconStyle.MOTORBIKE -> {
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawRoundRect(RectF(cx - 8f, 12f, cx + 8f, size - 12f), 8f, 8f, paint)
+                paint.color = android.graphics.Color.parseColor("#EF4444")
+                canvas.drawRoundRect(RectF(cx - 11f, 24f, cx + 11f, size - 24f), 8f, 8f, paint)
+                paint.color = android.graphics.Color.parseColor("#38BDF8")
+                canvas.drawCircle(cx, cy - 2f, 9f, paint)
+            }
+            VehicleIconStyle.TRUCK -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawRoundRect(RectF(cx - 22f, 10f, cx + 22f, size - 10f), 10f, 10f, paint)
+                paint.color = android.graphics.Color.parseColor("#F59E0B")
+                canvas.drawRoundRect(RectF(cx - 18f, 14f, cx + 18f, 38f), 8f, 8f, paint)
+                paint.color = android.graphics.Color.parseColor("#CBD5E1")
+                canvas.drawRoundRect(RectF(cx - 19f, 41f, cx + 19f, size - 14f), 6f, 6f, paint)
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawRect(cx - 14f, 18f, cx + 14f, 27f, paint)
+            }
+            VehicleIconStyle.SUV_WHITE, VehicleIconStyle.CAR_BLUE -> {
+                val bodyColor = if (style == VehicleIconStyle.SUV_WHITE)
+                    android.graphics.Color.parseColor("#F8FAFC")
+                else
+                    android.graphics.Color.parseColor("#2563EB")
+                val borderColor = if (style == VehicleIconStyle.SUV_WHITE)
+                    android.graphics.Color.parseColor("#334155")
+                else
+                    android.graphics.Color.WHITE
+                // Shadow/Outline
+                paint.color = borderColor
+                canvas.drawRoundRect(RectF(cx - 20f, 12f, cx + 20f, size - 12f), 14f, 14f, paint)
+                // Car Body
+                paint.color = bodyColor
+                canvas.drawRoundRect(RectF(cx - 17f, 15f, cx + 17f, size - 15f), 12f, 12f, paint)
+                // Windshield
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawRoundRect(RectF(cx - 13f, 26f, cx + 13f, 44f), 5f, 5f, paint)
+                // Rear window
+                canvas.drawRoundRect(RectF(cx - 12f, size - 32f, cx + 12f, size - 22f), 4f, 4f, paint)
+                // Headlights
+                paint.color = android.graphics.Color.parseColor("#FEF08A")
+                canvas.drawCircle(cx - 11f, 18f, 3.5f, paint)
+                canvas.drawCircle(cx + 11f, 18f, 3.5f, paint)
+            }
+        }
+        return bmp
     }
 
     private fun emptyFeatureCollection(): String = """{"type":"FeatureCollection","features":[]}"""
