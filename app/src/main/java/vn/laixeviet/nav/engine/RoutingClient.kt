@@ -172,13 +172,15 @@ object RoutingClient {
             r.contains("pháp vân") || r.contains("trung lương") || r.contains("nội bài - lào cai") -> 100
             r.contains("cao tốc") || r.contains("ct.") || r.contains("đct") -> if (segmentSpeedKmh >= 95.0) 120 else 90
             r.contains("hầm") -> 60
-            r.contains("quốc lộ") || r.contains("ql") -> if (segmentSpeedKmh >= 55.0) 80 else 60
-            r.contains("đại lộ") || r.contains("vành đai") || r.contains("xa lộ") -> if (segmentSpeedKmh >= 65.0) 80 else 60
-            r.contains("tỉnh lộ") || r.contains("đt") -> if (segmentSpeedKmh >= 55.0) 70 else 60
-            r.contains("phố") || r.contains("hẻm") || r.contains("ngõ") -> 50
+            r.contains("quốc lộ") || r.contains("ql") -> if (segmentSpeedKmh >= 50.0) 80 else 60
+            r.contains("đại lộ") || r.contains("vành đai") || r.contains("xa lộ") -> if (segmentSpeedKmh >= 58.0) 80 else 60
+            r.contains("tỉnh lộ") || r.contains("đt") || r.contains("tl.") -> if (segmentSpeedKmh >= 48.0) 70 else 60
+            r.contains("đường huyện") || r.contains("đh") || r.contains("hương lộ") || r.contains("hl") -> if (segmentSpeedKmh >= 42.0) 60 else 50
+            r.contains("hẻm") || r.contains("ngõ") -> 40
+            r.contains("phố") || r.contains("đường") -> if (segmentSpeedKmh >= 52.0) 60 else 50
             segmentSpeedKmh >= 85.0 -> 90
-            segmentSpeedKmh >= 65.0 -> 80
-            segmentSpeedKmh >= 48.0 -> 60
+            segmentSpeedKmh >= 60.0 -> 80
+            segmentSpeedKmh >= 42.0 -> 60
             else -> 50
         }
     }
@@ -451,14 +453,14 @@ object RoutingClient {
 
     fun extractRouteTrafficSigns(route: NavRoute): List<SafetyPoint> {
         val out = mutableListOf<SafetyPoint>()
-        var lastLimit = -1
+        var lastLimit = route.steps.firstOrNull()?.speedLimitKmh ?: 50
         route.steps.forEachIndexed { idx, st ->
-            if (st.speedLimitKmh != lastLimit || idx == 0 || (st.distanceMeters >= 1500 && idx % 2 == 0)) {
+            if (idx > 0 && st.speedLimitKmh != lastLimit) {
                 lastLimit = st.speedLimitKmh
                 val title = if (st.speedLimitKmh <= 50) {
-                    "🚸 Biển khu dân cư / Giới hạn ${st.speedLimitKmh} km/h (${st.roadName})"
+                    "🚸 Khu dân cư / Giới hạn ${st.speedLimitKmh} km/h"
                 } else {
-                    "🛑 Biển giới hạn tốc độ ${st.speedLimitKmh} km/h (${st.roadName})"
+                    "🛑 Giới hạn tốc độ ${st.speedLimitKmh} km/h"
                 }
                 out.add(
                     SafetyPoint(
@@ -476,13 +478,33 @@ object RoutingClient {
         return out
     }
 
+    suspend fun fetchOverpassSafetyPointsForRoute(route: NavRoute): List<SafetyPoint> {
+        val coords = route.coordinates
+        if (coords.isEmpty()) return emptyList()
+        val sampleIndices = listOf(0, coords.size / 3, (coords.size * 2) / 3, coords.lastIndex).distinct()
+        val combined = mutableListOf<SafetyPoint>()
+        for (idx in sampleIndices) {
+            val (lat, lon) = coords[idx]
+            combined.addAll(fetchOverpassSafetyPoints(lat, lon))
+        }
+        return combined.distinctBy { it.id }
+    }
+
     suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {
         runCatching {
-            val query = "[out:json][timeout:10];(node[\"highway\"=\"speed_camera\"](around:25000,$lat,$lon);node[\"highway\"=\"traffic_signals\"](around:12000,$lat,$lon););out body 50;"
+            val query = "[out:json][timeout:10];(" +
+                "node["highway"="speed_camera"](around:25000,$lat,$lon);" +
+                "node["man_made"="surveillance"](around:18000,$lat,$lon);" +
+                "node["highway"="traffic_signals"](around:15000,$lat,$lon);" +
+                "node["traffic_sign"](around:18000,$lat,$lon);" +
+                "node["hazard"](around:18000,$lat,$lon);" +
+                "node["railway"="level_crossing"](around:15000,$lat,$lon);" +
+                "way["motor_vehicle"="no"](around:12000,$lat,$lon);" +
+                ");out center 90;"
             val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.4")
                 connectTimeout = 8000
                 readTimeout = 8000
             }
@@ -491,18 +513,31 @@ object RoutingClient {
             val list = mutableListOf<SafetyPoint>()
             for (i in 0 until elements.length()) {
                 val el = elements.getJSONObject(i)
-                val elLat = el.optDouble("lat", Double.NaN)
-                val elLon = el.optDouble("lon", Double.NaN)
+                val center = el.optJSONObject("center")
+                val elLat = if (!el.isNull("lat")) el.optDouble("lat", Double.NaN) else center?.optDouble("lat", Double.NaN) ?: Double.NaN
+                val elLon = if (!el.isNull("lon")) el.optDouble("lon", Double.NaN) else center?.optDouble("lon", Double.NaN) ?: Double.NaN
                 if (elLat.isNaN() || elLon.isNaN()) continue
                 val tags = el.optJSONObject("tags")
                 val hw = tags?.optString("highway", "") ?: ""
-                val maxSpd = tags?.optString("maxspeed", "")?.filter { it.isDigit() }?.toIntOrNull() ?: 60
-                val (title, cat) = if (hw == "speed_camera") {
-                    "🎯 Camera tốc độ ($maxSpd km/h)" to SafetyCategory.CAMERA_TOC_DO
-                } else {
-                    "🚦 Camera vượt đèn đỏ" to SafetyCategory.CAMERA_DEN_DO
+                val mm = tags?.optString("man_made", "") ?: ""
+                val rw = tags?.optString("railway", "") ?: ""
+                val hz = tags?.optString("hazard", "") ?: ""
+                val mv = tags?.optString("motor_vehicle", "") ?: ""
+                val ts = tags?.optString("traffic_sign", "")?.lowercase() ?: ""
+                val maxSpd = tags?.optString("maxspeed", "")?.filter { it.isDigit() }?.toIntOrNull() ?: 0
+                val (title, cat, spd) = when {
+                    hw == "speed_camera" -> Triple("🎯 Camera tốc độ", SafetyCategory.CAMERA_TOC_DO, maxSpd)
+                    mm == "surveillance" -> Triple("📷 Camera giao thông", SafetyCategory.CAMERA_GIAO_THONG, maxSpd)
+                    hw == "traffic_signals" -> Triple("🚦 Đèn xanh đỏ", SafetyCategory.CAMERA_DEN_DO, 0)
+                    rw == "level_crossing" -> Triple("🚆 Giao cắt đường sắt", SafetyCategory.BIEN_BAO, 0)
+                    mv == "no" || "p.102" in ts || "p.103" in ts -> Triple("⛔ Đường cấm / Cấm ô tô", SafetyCategory.BIEN_BAO, 0)
+                    "r.420" in ts || "city_limit" in ts -> Triple("🏘️ Bắt đầu khu dân cư", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 50)
+                    "r.421" in ts -> Triple("🛣️ Hết khu dân cư", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 80)
+                    hz.isNotBlank() -> Triple("⚠️ Biển cảnh báo nguy hiểm", SafetyCategory.BIEN_BAO, maxSpd)
+                    ts.isNotBlank() -> Triple("⚠️ Biển báo giao thông", SafetyCategory.BIEN_BAO, maxSpd)
+                    else -> Triple("📷 Camera", SafetyCategory.CAMERA_PHAT_NGUOI, maxSpd)
                 }
-                list.add(SafetyPoint("osm_${el.optLong("id")}", title, elLat, elLon, 0.0, maxSpd, cat))
+                list.add(SafetyPoint("osm_${el.optLong("id")}", title, elLat, elLon, 0.0, spd, cat))
             }
             list
         }.getOrDefault(emptyList())

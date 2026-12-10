@@ -545,6 +545,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (routeSigns.isNotEmpty()) {
                     safetyPoints = (safetyPoints + routeSigns).distinctBy { it.id }
                 }
+                val osmRoutePts = RoutingClient.fetchOverpassSafetyPointsForRoute(r)
+                if (osmRoutePts.isNotEmpty()) {
+                    safetyPoints = (safetyPoints + osmRoutePts).distinctBy { it.id }
+                }
             }
 
             val currentStep = remember(smoothLat, smoothLon, activeRoute) {
@@ -710,40 +714,49 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            fun syncCarAndCamera(lat: Double, lon: Double, bearing: Double, follow: Boolean) {
+                val map = mapRef ?: return
+                map.style?.let { st ->
+                    st.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
+                        buildFeatureCollection(listOf(lat to lon))
+                    )
+                    st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                        PropertyFactory.iconRotate(bearing.toFloat())
+                    )
+                }
+                if (follow) {
+                    map.moveCamera(
+                        CameraUpdateFactory.newCameraPosition(
+                            CameraPosition.Builder()
+                                .target(LatLng(lat, lon))
+                                .bearing(bearing)
+                                .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                                .zoom(mapZoomLevel)
+                                .build()
+                        )
+                    )
+                }
+            }
+
             LaunchedEffect(isSimulating) {
                 if (isSimulating) return@LaunchedEffect
                 while (!isSimulating) {
                     val dLat = targetGpsLat - carLat
                     val dLon = targetGpsLon - carLon
-                    if (kotlin.math.abs(dLat) > 1e-7 || kotlin.math.abs(dLon) > 1e-7) {
-                        carLat += dLat * 0.22
-                        carLon += dLon * 0.22
+                    if (kotlin.math.abs(dLat) > 1e-8 || kotlin.math.abs(dLon) > 1e-8) {
+                        carLat += dLat * 0.14
+                        carLon += dLon * 0.14
                     }
-                    var bDiff = (targetGpsBearing - carBearing + 540.0) % 360.0 - 180.0
-                    if (kotlin.math.abs(bDiff) > 0.3) {
-                        carBearing = (carBearing + bDiff * 0.22 + 360.0) % 360.0
-                    }
-                    if (isNavigating && isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
-                        mapZoomLevel += (targetZ - mapZoomLevel) * 0.06
+                    val bDiff = (targetGpsBearing - carBearing + 540.0) % 360.0 - 180.0
+                    if (kotlin.math.abs(bDiff) > 0.2) {
+                        carBearing = (carBearing + bDiff * 0.15 + 360.0) % 360.0
                     }
                     if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
                         val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
-                        mapZoomLevel += (targetZ - mapZoomLevel) * 0.06
+                        mapZoomLevel += (targetZ - mapZoomLevel) * 0.04
                     }
-                    if (isFollowGps) {
-                        mapRef?.moveCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder()
-                                    .target(LatLng(carLat, carLon))
-                                    .bearing(carBearing)
-                                    .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
-                                    .zoom(mapZoomLevel)
-                                    .build()
-                            )
-                        )
-                    }
-                    delay(40L)
+                    syncCarAndCamera(carLat, carLon, carBearing, isFollowGps)
+                    delay(16L)
                 }
             }
 
@@ -774,7 +787,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val (bLat, bLon) = currentPts[idx + 1]
                     val segLenMeters = RoutingClient.haversineMeters(aLat, aLon, bLat, bLon).coerceAtLeast(1.0)
 
-                    val stepMeters = (simSpeedKmh.coerceAtLeast(10) / 3.6) * 0.05
+                    val stepMeters = (simSpeedKmh.coerceAtLeast(10) / 3.6) * 0.016
                     segOffsetMeters += stepMeters
                     while (segOffsetMeters >= segLenMeters && idx + 1 < currentPts.lastIndex) {
                         segOffsetMeters -= segLenMeters
@@ -795,8 +808,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val curLat = p1Lat + (p2Lat - p1Lat) * frac
                     val curLon = p1Lon + (p2Lon - p1Lon) * frac
                     val targetBearing = RoutingClient.bearingBetween(p1Lat, p1Lon, p2Lat, p2Lon)
-                    var diff = (targetBearing - carBearing + 540.0) % 360.0 - 180.0
-                    carBearing = (carBearing + diff * 0.25 + 360.0) % 360.0
+                    val diff = (targetBearing - carBearing + 540.0) % 360.0 - 180.0
+                    carBearing = (carBearing + diff * 0.14 + 360.0) % 360.0
                     carLat = curLat
                     carLon = curLon
                     speedKmh = simSpeedKmh + settings.gpsSpeedOffsetKmh
@@ -808,30 +821,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         speakIfAllowed("Cảnh báo vượt quá tốc độ cho phép $speedLimit ki lô mét trên giờ", isAlert = true, utteranceId = "overspeed")
                     }
 
-                    if (isFollowGps) {
-                        mapRef?.moveCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder()
-                                    .target(LatLng(curLat, curLon))
-                                    .bearing(carBearing)
-                                    .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
-                                    .zoom(mapZoomLevel)
-                                    .build()
-                            )
-                        )
+                    if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
+                        mapZoomLevel += (targetZ - mapZoomLevel) * 0.04
                     }
-                    delay(50L)
-                }
-            }
-
-            LaunchedEffect(smoothLat, smoothLon, carBearing, mapRef) {
-                mapRef?.getStyle { style ->
-                    style.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
-                        buildFeatureCollection(listOf(smoothLat to smoothLon))
-                    )
-                    style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
-                        PropertyFactory.iconRotate(carBearing.toFloat())
-                    )
+                    syncCarAndCamera(curLat, curLon, carBearing, isFollowGps)
+                    delay(16L)
                 }
             }
 
@@ -932,22 +927,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 ))
                 style.addSource(GeoJsonSource("route-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("route-casing-layer", "route-source").withProperties(
-                    PropertyFactory.lineWidth(18f), PropertyFactory.lineColor("#0F172A"), PropertyFactory.lineOpacity(0.75f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(9f), PropertyFactory.lineColor("#0F172A"), PropertyFactory.lineOpacity(0.55f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addLayer(LineLayer("route-layer", "route-source").withProperties(
-                    PropertyFactory.lineWidth(13f), PropertyFactory.lineColor(settings.routeLineColorMode.hexColor), PropertyFactory.lineOpacity(0.88f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(6.5f), PropertyFactory.lineColor(settings.routeLineColorMode.hexColor), PropertyFactory.lineOpacity(0.75f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("traffic-green-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-green-layer", "traffic-green-source").withProperties(
-                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor("#10B981"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#10B981"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("traffic-amber-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-amber-layer", "traffic-amber-source").withProperties(
-                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor("#F59E0B"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#F59E0B"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("traffic-red-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("traffic-red-layer", "traffic-red-source").withProperties(
-                    PropertyFactory.lineWidth(8f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(4.5f), PropertyFactory.lineColor("#EF4444"), PropertyFactory.lineOpacity(0.95f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
                 ))
                 style.addImage("icon-cam-phat-nguoi", buildSafetyIconBitmap(SafetyCategory.CAMERA_PHAT_NGUOI))
                 style.addImage("icon-cam-toc-do", buildSafetyIconBitmap(SafetyCategory.CAMERA_TOC_DO))
@@ -966,7 +961,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         PropertyFactory.iconImage(iconId),
                         PropertyFactory.iconAllowOverlap(true),
                         PropertyFactory.iconIgnorePlacement(true),
-                        PropertyFactory.iconSize(0.75f)
+                        PropertyFactory.iconSize(0.95f)
                     ))
                 }
                 style.addImage("icon-convoy", buildMapMarkerBitmap("convoy"))
@@ -1370,11 +1365,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             SafetyCategory.CAMERA_TOC_DO -> if (pt.speedLimitKmh > 0)
                 "Phía trước có camera tốc độ, giới hạn ${pt.speedLimitKmh} ki lô mét trên giờ"
             else "Phía trước có camera tốc độ"
-            SafetyCategory.CAMERA_DEN_DO -> "Phía trước có camera đèn đỏ"
+            SafetyCategory.CAMERA_DEN_DO -> "Phía trước có đèn xanh đỏ"
             SafetyCategory.CAMERA_GIAO_THONG -> "Phía trước có camera giao thông"
             SafetyCategory.BIEN_BAO -> when {
                 "hết" in t && "dân cư" in t -> "Sắp hết khu dân cư"
                 "dân cư" in t -> "Sắp vào khu dân cư"
+                "đường cấm" in t || "cấm ô tô" in t -> "Phía trước có đường cấm"
+                "đường sắt" in t -> "Phía trước có giao cắt đường sắt"
                 "cấm vượt" in t -> "Phía trước có biển cấm vượt"
                 "nguy hiểm" in t || "dốc" in t || "cua" in t -> "Phía trước có đoạn đường nguy hiểm"
                 pt.speedLimitKmh > 0 -> "Phía trước giới hạn ${pt.speedLimitKmh} ki lô mét trên giờ"
@@ -1653,6 +1650,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        if (isFinishing) {
+            runCatching { stopService(Intent(this, FloatingSpeedBubbleService::class.java)) }
+            FloatingBubbleState.isRunning = false
+        }
         runCatching { toneGen?.release() }
         runCatching { tts?.shutdown() }
         super.onDestroy()
