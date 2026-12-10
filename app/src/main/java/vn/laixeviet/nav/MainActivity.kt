@@ -1741,6 +1741,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return bmp
     }
 
+    private fun emptyFeatureCollection(): String = """{"type":"FeatureCollection","features":[]}"""
+
     private fun buildFeatureCollection(coords: List<Pair<Double, Double>>): String {
         val features = coords.joinToString(",") { (lat, lon) ->
             """{"type":"Feature","geometry":{"type":"Point","coordinates":[$lon,$lat]}}"""
