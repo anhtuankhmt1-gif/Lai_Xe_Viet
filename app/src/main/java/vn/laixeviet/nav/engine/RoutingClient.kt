@@ -47,6 +47,13 @@ data class NavRoute(
     val steps: List<RouteStep>
 )
 
+data class RoadSpeedInfo(
+    val roadName: String,
+    val speedLimitKmh: Int,
+    val isUrban: Boolean,
+    val highwayType: String
+)
+
 data class TollBooth(
     val id: String,
     val name: String,
@@ -175,15 +182,15 @@ object RoutingClient {
         val r = roadName.lowercase()
         return when {
             r.contains("hà nội - hải phòng") || r.contains("long thành - dầu giây") -> 120
-            r.contains("pháp vân") || r.contains("trung lương") || r.contains("nội bài - lào cai") -> 100
-            r.contains("cao tốc") || r.contains("ct.") || r.contains("đct") -> if (segmentSpeedKmh >= 95.0) 120 else 90
+            r.contains("pháp vân") || r.contains("trung lương") || r.contains("nội bài - lào cai") || r.contains("cam lâm") -> 100
+            r.contains("cao tốc") || r.contains("ct.") || r.contains("đct") -> if (segmentSpeedKmh >= 85.0) 120 else 100
             r.contains("hầm") -> 60
-            r.contains("quốc lộ") || r.contains("ql") -> if (segmentSpeedKmh >= 50.0) 80 else 60
-            r.contains("đại lộ") || r.contains("vành đai") || r.contains("xa lộ") -> if (segmentSpeedKmh >= 58.0) 80 else 60
-            r.contains("tỉnh lộ") || r.contains("đt") || r.contains("tl.") -> if (segmentSpeedKmh >= 48.0) 70 else 60
-            r.contains("đường huyện") || r.contains("đh") || r.contains("hương lộ") || r.contains("hl") -> if (segmentSpeedKmh >= 42.0) 60 else 50
+            r.contains("quốc lộ") || r.contains("ql") -> if (segmentSpeedKmh >= 42.0) 80 else 60
+            r.contains("đại lộ") || r.contains("vành đai") || r.contains("xa lộ") -> if (segmentSpeedKmh >= 45.0) 80 else 60
+            r.contains("tỉnh lộ") || r.contains("đt") || r.contains("tl.") -> if (segmentSpeedKmh >= 40.0) 70 else 50
+            r.contains("đường huyện") || r.contains("đh") || r.contains("hương lộ") || r.contains("hl") -> if (segmentSpeedKmh >= 38.0) 60 else 50
             r.contains("hẻm") || r.contains("ngõ") -> 40
-            r.contains("phố") || r.contains("đường") -> if (segmentSpeedKmh >= 52.0) 60 else 50
+            r.contains("phố") || r.contains("đường") -> if (segmentSpeedKmh >= 48.0) 60 else 50
             segmentSpeedKmh >= 85.0 -> 90
             segmentSpeedKmh >= 60.0 -> 80
             segmentSpeedKmh >= 42.0 -> 60
@@ -438,24 +445,49 @@ object RoutingClient {
         }
         val excludeParam = if (excludes.isNotEmpty()) "&exclude=${excludes.joinToString(",")}" else ""
         val endpoints = buildList {
-            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true$excludeParam")
+            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=3$excludeParam")
             if (excludeParam.isNotEmpty()) {
-                add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true")
+                add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=3")
             }
-            add("https://routing.openstreetmap.de/routed-car/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true$excludeParam")
+            add("https://routing.openstreetmap.de/routed-car/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=3$excludeParam")
             if (excludeParam.isNotEmpty()) {
-                add("https://routing.openstreetmap.de/routed-car/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true")
+                add("https://routing.openstreetmap.de/routed-car/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=3")
             }
         }
 
         for (ep in endpoints) {
             val res = queryOsrmUrl(ep, destName, toLat, toLon).toMutableList()
             if (res.isNotEmpty()) {
-                if (res.size == 1 && !avoidMotorways) {
-                    val altUrl = "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&exclude=motorway"
-                    val alt = queryOsrmUrl(altUrl, destName, toLat, toLon).firstOrNull()
-                    if (alt != null && kotlin.math.abs(alt.totalDistanceMeters - res[0].totalDistanceMeters) > 500) {
-                        res.add(alt.copy(routeLabel = "Tuyến thay thế (Tránh cao tốc)"))
+                if (res.size == 1) {
+                    val baseCoords = res[0].coordinates
+                    val mid = baseCoords.getOrNull(baseCoords.size / 2) ?: ((fromLat + toLat) / 2.0 to (fromLon + toLon) / 2.0)
+                    val totalMeters = res[0].totalDistanceMeters.toDouble().coerceAtLeast(2000.0)
+                    val offsetMeters = (totalMeters * 0.08).coerceIn(1200.0, 15000.0)
+                    val brg = bearingBetween(fromLat, fromLon, toLat, toLon)
+                    val viaCandidates = listOf(brg + 90.0, brg - 90.0).map { sideBrg ->
+                        val rad = Math.toRadians(sideBrg)
+                        val vLat = mid.first + (offsetMeters * cos(rad)) / 111320.0
+                        val vLon = mid.second + (offsetMeters * sin(rad)) / (111320.0 * cos(Math.toRadians(mid.first)).coerceAtLeast(0.2))
+                        vLat to vLon
+                    }
+                    val altRoutes = coroutineScope {
+                        viaCandidates.mapIndexed { idx, (vLat, vLon) ->
+                            async {
+                                val viaUrl = "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$vLon,$vLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed"
+                                queryOsrmUrl(viaUrl, destName, toLat, toLon).firstOrNull()?.let { r ->
+                                    idx to r
+                                }
+                            }
+                        }.mapNotNull { it.await() }
+                    }
+                    for ((idx, alt) in altRoutes) {
+                        val isDup = res.any { existing ->
+                            kotlin.math.abs(existing.totalDistanceMeters - alt.totalDistanceMeters) < 250 &&
+                                kotlin.math.abs(existing.totalDurationSec - alt.totalDurationSec) < 30
+                        }
+                        if (!isDup && res.size < 3) {
+                            res.add(alt.copy(routeLabel = "Tuyến thay thế ${res.size}"))
+                        }
                     }
                 }
                 return@withContext res
@@ -539,37 +571,113 @@ object RoutingClient {
         return out
     }
 
-    suspend fun fetchOverpassSafetyPointsForRoute(route: NavRoute): List<SafetyPoint> {
-        val coords = route.coordinates
-        if (coords.isEmpty()) return emptyList()
-        val sampleIndices = listOf(0, coords.size / 3, (coords.size * 2) / 3, coords.lastIndex).distinct()
-        val combined = mutableListOf<SafetyPoint>()
-        for (idx in sampleIndices) {
-            val (lat, lon) = coords[idx]
-            combined.addAll(fetchOverpassSafetyPoints(lat, lon))
+    private val overpassEndpoints = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    )
+
+    private fun queryOverpassWithFallback(query: String, timeoutMs: Int = 6000): String? {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        for (ep in overpassEndpoints) {
+            val body = runCatching {
+                val url = URL("$ep?data=$encoded")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "LaiXeVietNav/2.10")
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs
+                }
+                if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else null
+            }.getOrNull()
+            if (!body.isNullOrBlank()) return body
         }
-        return combined.distinctBy { it.id }
+        return null
+    }
+
+    suspend fun fetchCurrentRoadInfo(lat: Double, lon: Double): RoadSpeedInfo? = withContext(Dispatchers.IO) {
+        runCatching {
+            val query = "[out:json][timeout:5];way(around:45,$lat,$lon)[\"highway\"];out tags 8;"
+            val body = queryOverpassWithFallback(query, timeoutMs = 4500) ?: return@withContext null
+            val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext null
+            val priority = listOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street")
+            var bestTags: JSONObject? = null
+            var bestRank = Int.MAX_VALUE
+            for (i in 0 until elements.length()) {
+                val tags = elements.getJSONObject(i).optJSONObject("tags") ?: continue
+                val hw = tags.optString("highway", "")
+                val rank = priority.indexOf(hw).let { if (it >= 0) it else 99 }
+                val hasMax = tags.has("maxspeed") || tags.has("maxspeed:forward")
+                val effectiveRank = if (hasMax) rank - 10 else rank
+                if (effectiveRank < bestRank) {
+                    bestRank = effectiveRank
+                    bestTags = tags
+                }
+            }
+            val tags = bestTags ?: return@withContext null
+            val hw = tags.optString("highway", "")
+            val roadName = tags.optString("name:vi").ifBlank {
+                tags.optString("name").ifBlank {
+                    tags.optString("ref").ifBlank { "Đường bộ Việt Nam" }
+                }
+            }
+            val rawMax = tags.optString("maxspeed").ifBlank { tags.optString("maxspeed:forward") }
+            val explicitMax = rawMax.filter { it.isDigit() }.toIntOrNull()?.takeIf { it in 20..130 }
+            val lanes = tags.optString("lanes", "").toIntOrNull() ?: 2
+            val oneway = tags.optString("oneway", "") == "yes" || tags.optString("dual_carriageway", "") == "yes"
+            val zone = tags.optString("maxspeed:type", "").lowercase() + " " + tags.optString("zone:traffic", "").lowercase()
+            val isUrban = "urban" in zone || hw in listOf("residential", "living_street", "tertiary") ||
+                (roadName.lowercase().let { it.startsWith("đường ") || it.startsWith("phố ") } && !oneway && lanes <= 2)
+
+            val limit = explicitMax ?: when (hw) {
+                "motorway" -> if (lanes <= 2 && !oneway) 100 else 120
+                "trunk" -> when {
+                    isUrban && (oneway || lanes >= 4) -> 60
+                    isUrban -> 50
+                    oneway || lanes >= 4 -> 90
+                    else -> 80
+                }
+                "primary" -> when {
+                    isUrban && (oneway || lanes >= 4) -> 60
+                    isUrban -> 50
+                    oneway || lanes >= 4 -> 90
+                    else -> 80
+                }
+                "secondary" -> if (isUrban) 50 else if (oneway || lanes >= 4) 80 else 70
+                "tertiary" -> if (isUrban) 50 else 70
+                "living_street" -> 30
+                "residential", "service", "unclassified" -> 50
+                else -> inferSpeedLimitKmh(roadName, 55.0)
+            }
+            RoadSpeedInfo(roadName = roadName, speedLimitKmh = limit, isUrban = isUrban, highwayType = hw)
+        }.getOrNull()
+    }
+
+    suspend fun fetchOverpassSafetyPointsForRoute(route: NavRoute): List<SafetyPoint> = coroutineScope {
+        val coords = route.coordinates
+        if (coords.isEmpty()) return@coroutineScope emptyList()
+        val sampleIndices = listOf(0, coords.size / 4, coords.size / 2, (coords.size * 3) / 4, coords.lastIndex)
+            .filter { it in coords.indices }
+            .distinct()
+        sampleIndices.map { idx ->
+            async {
+                val (lat, lon) = coords[idx]
+                fetchOverpassSafetyPoints(lat, lon)
+            }
+        }.flatMap { it.await() }.distinctBy { it.id }
     }
 
     suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {
         runCatching {
-            val query = "[out:json][timeout:10];(" +
-                "node['highway'='speed_camera'](around:25000,$lat,$lon);" +
-                "node['man_made'='surveillance'](around:18000,$lat,$lon);" +
-                "node['highway'='traffic_signals'](around:15000,$lat,$lon);" +
-                "node['traffic_sign'](around:18000,$lat,$lon);" +
-                "node['hazard'](around:18000,$lat,$lon);" +
-                "node['railway'='level_crossing'](around:15000,$lat,$lon);" +
-                "way['motor_vehicle'='no'](around:12000,$lat,$lon);" +
-                ");out center 90;"
-            val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.4")
-                connectTimeout = 8000
-                readTimeout = 8000
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val query = "[out:json][timeout:8];(" +
+                "node['highway'='speed_camera'](around:15000,$lat,$lon);" +
+                "node['man_made'='surveillance'](around:12000,$lat,$lon);" +
+                "node['traffic_sign'](around:12000,$lat,$lon);" +
+                "node['hazard'](around:12000,$lat,$lon);" +
+                "node['railway'='level_crossing'](around:12000,$lat,$lon);" +
+                "node['highway'='traffic_signals'](around:3500,$lat,$lon);" +
+                "way['motor_vehicle'='no'](around:8000,$lat,$lon);" +
+                ");out center 120;"
+            val body = queryOverpassWithFallback(query, timeoutMs = 6500) ?: return@withContext emptyList()
             val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext emptyList()
             val list = mutableListOf<SafetyPoint>()
             for (i in 0 until elements.length()) {
@@ -594,9 +702,13 @@ object RoutingClient {
                     mv == "no" || "p.102" in ts || "p.103" in ts -> Triple("⛔ Đường cấm / Cấm ô tô", SafetyCategory.BIEN_BAO, 0)
                     "r.420" in ts || "city_limit" in ts -> Triple("🏘️ Bắt đầu khu dân cư", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 50)
                     "r.421" in ts -> Triple("🛣️ Hết khu dân cư", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 80)
+                    "dp.133" in ts -> Triple("✅ Hết cấm vượt", SafetyCategory.BIEN_BAO, maxSpd)
+                    "p.125" in ts -> Triple("⚠️ Bắt đầu cấm vượt", SafetyCategory.BIEN_BAO, maxSpd)
+                    "dp.134" in ts || "dp.135" in ts -> Triple("✅ Hết hạn chế tốc độ", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 80)
+                    "p.127" in ts || maxSpd > 0 -> Triple("🛑 Biển tốc độ ${if (maxSpd > 0) maxSpd else 50} km/h", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 50)
                     hz.isNotBlank() -> Triple("⚠️ Biển cảnh báo nguy hiểm", SafetyCategory.BIEN_BAO, maxSpd)
                     ts.isNotBlank() -> Triple("⚠️ Biển báo giao thông", SafetyCategory.BIEN_BAO, maxSpd)
-                    else -> Triple("📷 Camera", SafetyCategory.CAMERA_PHAT_NGUOI, maxSpd)
+                    else -> Triple("📷 Camera phạt nguội", SafetyCategory.CAMERA_PHAT_NGUOI, maxSpd)
                 }
                 list.add(SafetyPoint("osm_${el.optLong("id")}", title, elLat, elLon, 0.0, spd, cat))
             }

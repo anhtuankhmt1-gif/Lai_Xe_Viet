@@ -259,6 +259,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var manualZoomUntilMs by remember { mutableLongStateOf(0L) }
             var speedKmh by remember { mutableIntStateOf(0) }
             var speedLimit by remember { mutableIntStateOf(50) }
+            var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+            var liveRoadInfo by remember { mutableStateOf<RoadSpeedInfo?>(null) }
+            var activeSignOverrideLimit by remember { mutableStateOf<Int?>(null) }
             val initialSaved = remember { SettingsStore.load(this@MainActivity) }
             var settings by remember { mutableStateOf(initialSaved.first) }
             var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -410,6 +413,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return LatLng(lat + dLat, lon + dLon)
             }
 
+            fun buildCarCameraPosition(lat: Double, lon: Double, bearingDeg: Double, zoom: Double, tiltDeg: Double): CameraPosition {
+                val mvH = (mapViewRef?.height ?: 0).toDouble()
+                val density = resources.displayMetrics.density.toDouble()
+                val bottomPx = if (bottomBarHeightPx > 0) bottomBarHeightPx.toDouble() else 120.0 * density
+                val topPad = if (mvH > bottomPx * 2.2) (mvH - 2.0 * bottomPx - 6.0 * density).coerceIn(0.0, mvH * 0.78) else 0.0
+                val builder = CameraPosition.Builder()
+                    .bearing(bearingDeg)
+                    .zoom(zoom)
+                    .tilt(tiltDeg)
+                return if (topPad > 20.0) {
+                    builder.target(LatLng(lat, lon)).padding(0.0, topPad, 0.0, 0.0).build()
+                } else {
+                    builder.target(forwardLookTarget(lat, lon, bearingDeg, zoom, tiltDeg > 1.0)).build()
+                }
+            }
+
             fun speakIfAllowed(text: String, isAlert: Boolean, utteranceId: String) {
                 val allowed = when (audioMode) {
                     AudioMode.ALL -> true
@@ -433,12 +452,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val camBearing = carBearing
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder()
-                            .target(forwardLookTarget(carLat, carLon, camBearing, targetZ, settings.is3dPerspective))
-                            .bearing(camBearing)
-                            .zoom(targetZ)
-                            .tilt(if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0)
-                            .build()
+                        buildCarCameraPosition(
+                            carLat, carLon, camBearing, targetZ,
+                            if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0
+                        )
                     ),
                     420
                 )
@@ -788,7 +805,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (idx != currentStepIndex) currentStepIndex = idx
             }
             val currentStep = activeRoute?.steps?.getOrNull(currentStepIndex.coerceIn(0, (activeRoute?.steps?.lastIndex ?: 0).coerceAtLeast(0)))
-            val currentRoadName = currentStep?.roadName ?: "Đường bộ Việt Nam"
+            val currentRoadName = currentStep?.roadName?.takeIf { it != "Đường phía trước" } ?: liveRoadInfo?.roadName ?: "Đường bộ Việt Nam"
 
             val currentLanes = currentStep?.lanes.orEmpty()
             val isPeakHourActive = OfflineRouteCache.isPeakHourNow()
@@ -822,16 +839,47 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 null
             }
 
-            LaunchedEffect(currentStep, upcomingSpeedSign, cameraAlerts, settings.vehicleType) {
+            var lastRoadQueryLat by remember { mutableDoubleStateOf(0.0) }
+            var lastRoadQueryLon by remember { mutableDoubleStateOf(0.0) }
+            LaunchedEffect((carLat * 500).toInt(), (carLon * 500).toInt()) {
+                val d = if (lastRoadQueryLat == 0.0) 9999.0 else RoutingClient.haversineMeters(lastRoadQueryLat, lastRoadQueryLon, carLat, carLon)
+                if (d >= 180.0) {
+                    lastRoadQueryLat = carLat
+                    lastRoadQueryLon = carLon
+                    val info = RoutingClient.fetchCurrentRoadInfo(carLat, carLon)
+                    if (info != null) {
+                        if (liveRoadInfo != null && liveRoadInfo?.roadName != info.roadName) {
+                            activeSignOverrideLimit = null
+                        }
+                        liveRoadInfo = info
+                    }
+                }
+            }
+
+            LaunchedEffect(cameraAlerts) {
+                val passed = cameraAlerts.firstOrNull { it.distanceMeters <= 45 }
+                if (passed != null) {
+                    val t = passed.point.title.lowercase()
+                    if ("hết" in t || "kết thúc" in t || "dp.134" in t || "r.421" in t) {
+                        activeSignOverrideLimit = null
+                    } else if (passed.point.category == SafetyCategory.BIEN_BAO && passed.point.speedLimitKmh > 0) {
+                        activeSignOverrideLimit = passed.point.speedLimitKmh
+                    }
+                }
+            }
+
+            LaunchedEffect(currentStep, upcomingSpeedSign, cameraAlerts, liveRoadInfo, activeSignOverrideLimit, settings.vehicleType) {
                 val nearestCam = cameraAlerts.firstOrNull()
                 val sign = upcomingSpeedSign
                 val baseLimit = when {
-                    sign != null && sign.distanceMeters <= 500 -> sign.point.speedLimitKmh
-                    nearestCam != null && nearestCam.distanceMeters <= 500 && nearestCam.point.speedLimitKmh > 0 -> nearestCam.point.speedLimitKmh
+                    activeSignOverrideLimit != null -> activeSignOverrideLimit!!
+                    sign != null && sign.distanceMeters <= 180 -> sign.point.speedLimitKmh
+                    nearestCam != null && nearestCam.distanceMeters <= 180 && nearestCam.point.speedLimitKmh > 0 -> nearestCam.point.speedLimitKmh
+                    liveRoadInfo != null -> liveRoadInfo!!.speedLimitKmh
                     currentStep != null -> currentStep.speedLimitKmh
                     else -> 50
                 }
-                speedLimit = (baseLimit + settings.vehicleType.speedOffsetKmh).coerceAtLeast(30)
+                speedLimit = (baseLimit + settings.vehicleType.speedOffsetKmh).coerceIn(30, 120)
             }
 
             LaunchedEffect(speedKmh, speedLimit, cameraAlerts, upcomingSpeedSign, settings.speedWarningMargin) {
@@ -1004,12 +1052,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val camBearing = if (isNorthUp) 0.0 else bearing
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(
-                            CameraPosition.Builder()
-                                .target(forwardLookTarget(lat, lon, camBearing, mapZoomLevel, settings.is3dPerspective))
-                                .bearing(camBearing)
-                                .tilt(if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0)
-                                .zoom(mapZoomLevel)
-                                .build()
+                            buildCarCameraPosition(
+                                lat, lon, camBearing, mapZoomLevel,
+                                if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0
+                            )
                         )
                     )
                 }
@@ -1282,9 +1328,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
-                    PropertyFactory.circleRadius(38f),
+                    PropertyFactory.circleRadius(22f),
                     PropertyFactory.circleColor("#38BDF8"),
-                    PropertyFactory.circleOpacity(0.22f)
+                    PropertyFactory.circleOpacity(0.20f),
+                    PropertyFactory.circleTranslate(arrayOf(0f, -22f))
                 ))
                 style.addLayer(SymbolLayer("car-layer", "car-source").withProperties(
                     PropertyFactory.iconImage("car-icon-img"),
@@ -1571,12 +1618,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         mapRef?.let { map ->
                             map.animateCamera(
                                 CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder()
-                                        .target(forwardLookTarget(carLat, carLon, targetBearing, mapZoomLevel, settings.is3dPerspective))
-                                        .bearing(targetBearing)
-                                        .tilt(if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0)
-                                        .zoom(mapZoomLevel)
-                                        .build()
+                                    buildCarCameraPosition(
+                                        carLat, carLon, targetBearing, mapZoomLevel,
+                                        if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0
+                                    )
                                 ),
                                 280
                             )
@@ -1742,7 +1787,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         learnedPoints = emptyList()
                         safetyPoints = safetyPoints.filterNot { it.id in oldIds }
                         aiReplyBanner = "🗑️ Đã xóa dữ liệu biển báo AI đã học."
-                    }
+                    },
+                        onBottomBarHeightPx = { h -> if (h > 0) bottomBarHeightPx = h }
                     )
                 )
             }
@@ -1946,6 +1992,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             canvas.drawRoundRect(RectF(cx - w + 8f, botY - 9f, cx + w - 8f, botY - 3f), 3f, 3f, paint)
         }
 
+        canvas.translate(0f, 14f)
         when (style) {
             VehicleIconStyle.MOTORBIKE -> {
                 paint.color = darkGlass

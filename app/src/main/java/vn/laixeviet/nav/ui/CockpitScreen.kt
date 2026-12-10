@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,7 +168,8 @@ class CockpitCallbacks(
     val onDownloadAndInstallUpdate: (String) -> Unit,
     val onSaveSettings: () -> Unit,
     val onLearnSafetyPoint: (String, SafetyCategory, Int) -> Unit,
-    val onClearLearnedPoints: () -> Unit
+    val onClearLearnedPoints: () -> Unit,
+    val onBottomBarHeightPx: (Int) -> Unit = {}
 )
 
 data class LiveTrafficCamera(
@@ -450,10 +453,12 @@ private fun CockpitTopHud(
     val nearestAlert = state.upcomingSpeedSign ?: state.cameraAlerts.firstOrNull()
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { cb.onBottomBarHeightPx(it.size.height) },
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (activeRoute != null) {
+        if (state.isNavigating && activeRoute != null) {
             val tl = state.turnText.lowercase()
             val turnArrow = when {
                 "quay đầu" in tl -> "↺"
@@ -545,7 +550,7 @@ private fun CockpitTopHud(
 
         val effectiveLanes = if (state.currentLanes.isNotEmpty()) {
             state.currentLanes
-        } else if (activeRoute != null) {
+        } else if (state.isNavigating && activeRoute != null) {
             val tl = state.turnText.lowercase()
             when {
                 "trái" in tl -> listOf(LaneInfo(listOf("left"), true), LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false))
@@ -614,15 +619,11 @@ private fun CockpitTopHud(
                         Text("KM/H", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .background(Color.White, CircleShape)
-                            .border(5.dp, Color(0xFFDC2626), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("${state.speedLimitKmh}", color = Color(0xFF0F172A), fontSize = 21.sp, fontWeight = FontWeight.Black)
-                    }
+                    VietnamTrafficSignIcon(
+                        kind = VietnamSignKind.SPEED_LIMIT_START,
+                        valueText = "${state.speedLimitKmh}",
+                        size = 56.dp
+                    )
 
                     state.nextSpeedLimit?.let { (nextLim, nextDist) ->
                         Column(
@@ -633,15 +634,11 @@ private fun CockpitTopHud(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text("Tiếp · ${nextDist}m", color = Color(0xFFFBBF24), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .background(Color.White, CircleShape)
-                                    .border(3.5.dp, Color(0xFFF59E0B), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("$nextLim", color = Color(0xFF0F172A), fontSize = 13.sp, fontWeight = FontWeight.Black)
-                            }
+                            VietnamTrafficSignIcon(
+                                kind = VietnamSignKind.SPEED_LIMIT_START,
+                                valueText = "$nextLim",
+                                size = 34.dp
+                            )
                         }
                     }
                     if (state.speedKmh >= 40) {
@@ -663,24 +660,30 @@ private fun CockpitTopHud(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (nearestAlert != null) {
-                        val iconEmoji = when (nearestAlert.point.category) {
-                            SafetyCategory.CAMERA_PHAT_NGUOI -> "📷"
-                            SafetyCategory.CAMERA_TOC_DO -> "🎯"
-                            SafetyCategory.CAMERA_DEN_DO -> "🚦"
-                            SafetyCategory.CAMERA_GIAO_THONG -> "📹"
-                            SafetyCategory.BIEN_BAO -> "🚸"
-                        }
+                    val camAlert = state.cameraAlerts.firstOrNull { it.point.category != SafetyCategory.BIEN_BAO }
+                    val signAlert = state.upcomingSpeedSign ?: state.cameraAlerts.firstOrNull { it.point.category == SafetyCategory.BIEN_BAO }
+                    listOfNotNull(camAlert, signAlert).distinctBy { it.point.id }.take(2).forEach { al ->
+                        val (sKind, sVal) = resolveVietnamSignKind(al.point)
+                        val isCam = al.point.category != SafetyCategory.BIEN_BAO
                         Row(
                             modifier = Modifier
-                                .background(Color(0xF5DC2626), RoundedCornerShape(14.dp))
-                                .border(1.5.dp, Color(0xFFFCA5A5), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                                .background(if (isCam) Color(0xF5DC2626) else Color(0xF50F172A), RoundedCornerShape(14.dp))
+                                .border(1.5.dp, if (isCam) Color(0xFFFCA5A5) else Color(0xFFFBBF24), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(iconEmoji, fontSize = 19.sp)
-                            Text("${nearestAlert.distanceMeters}m", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                            VietnamTrafficSignIcon(kind = sKind, valueText = sVal, size = 30.dp)
+                            Column {
+                                Text(
+                                    al.point.title.replace(Regex("^[^\p{L}\p{N}]+"), "").take(18),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                                Text("${al.distanceMeters}m", color = Color(0xFFFDE68A), fontSize = 12.sp, fontWeight = FontWeight.Black)
+                            }
                         }
                     }
 
@@ -790,8 +793,60 @@ private fun CockpitRightControls(
     cb: CockpitCallbacks,
     modifier: Modifier = Modifier
 ) {
+    var showSimSlider by remember(isSimulating) { mutableStateOf(false) }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (isSimulating && showSimSlider) {
+            Column(
+                modifier = Modifier
+                    .width(205.dp)
+                    .background(Color(0xF50F172A), RoundedCornerShape(16.dp))
+                    .border(1.5.dp, Color(0xFF38BDF8), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tốc độ mô phỏng", color = Color(0xFFBAE6FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("$simSpeedKmh km/h", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                }
+                Slider(
+                    value = simSpeedKmh.toFloat().coerceIn(20f, 140f),
+                    onValueChange = { cb.onChangeSimSpeed(it.roundToInt()) },
+                    valueRange = 20f..140f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color(0xFF38BDF8),
+                        activeTrackColor = Color(0xFF0284C7),
+                        inactiveTrackColor = Color(0xFF334155)
+                    )
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(40, 60, 80, 100, 120).forEach { preset ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(
+                                    if (simSpeedKmh == preset) Color(0xFF0284C7) else Color(0xFF1E293B),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .clickable { cb.onChangeSimSpeed(preset) }
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("$preset", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     Column(
-        modifier = modifier
+        modifier = Modifier
             .background(Color(0xCC0F172A), RoundedCornerShape(16.dp))
             .border(1.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
             .padding(4.dp),
@@ -847,16 +902,7 @@ private fun CockpitRightControls(
                     .size(44.dp)
                     .background(Color(0xFF0284C7), CircleShape)
                     .border(2.dp, Color(0xFF7DD3FC), CircleShape)
-                    .clickable {
-                        val nextSpd = when {
-                            simSpeedKmh < 55 -> 60
-                            simSpeedKmh < 75 -> 80
-                            simSpeedKmh < 95 -> 100
-                            simSpeedKmh < 115 -> 120
-                            else -> 40
-                        }
-                        cb.onChangeSimSpeed(nextSpd)
-                    },
+                    .clickable { showSimSlider = !showSimSlider },
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -875,6 +921,7 @@ private fun CockpitRightControls(
                 Text("⏹", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
+    }
     }
 }
 
@@ -981,7 +1028,7 @@ private fun CockpitBottomArea(
         }
 
         if (activeRoute != null) {
-            if (state.routes.size > 1) {
+            if (!state.isNavigating && state.routes.size > 1) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1468,46 +1515,89 @@ private fun IncidentReportSheet(
                 modifier = Modifier.clickable { onClose() }.padding(4.dp))
         }
 
-        Text("🧠 Bổ sung để AI tự học tại vị trí này (đã học $learnedCount điểm):", color = Color(0xFFA5B4FC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        var isStartSign by remember { mutableStateOf(true) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("🧠 AI học biển chuẩn (đã học $learnedCount):", color = Color(0xFFA5B4FC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier
+                    .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .background(if (isStartSign) Color(0xFF059669) else Color.Transparent, RoundedCornerShape(8.dp))
+                        .clickable { isStartSign = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) { Text("▶ Bắt đầu", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                Box(
+                    modifier = Modifier
+                        .background(if (!isStartSign) Color(0xFFDC2626) else Color.Transparent, RoundedCornerShape(8.dp))
+                        .clickable { isStartSign = false }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) { Text("⏹ Kết thúc", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+
+        // Biển báo chuẩn QCVN (Khu dân cư, Cấm vượt, Khoảng cách, Camera)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(
-                Triple("📷", "Cam nguội", SafetyCategory.CAMERA_PHAT_NGUOI to 50),
-                Triple("🚦", "Cam đèn đỏ", SafetyCategory.CAMERA_DEN_DO to 50),
-                Triple("🏘️", "Khu dân cư", SafetyCategory.BIEN_BAO to 50),
-                Triple("🚫", "Đường cấm", SafetyCategory.BIEN_BAO to 40)
-            ).forEach { (emoji, label, catSpd) ->
+            data class SignOption(val kind: VietnamSignKind, val label: String, val learnTitle: String, val cat: SafetyCategory, val spd: Int)
+            val options = listOf(
+                if (isStartSign) SignOption(VietnamSignKind.RESIDENTIAL_START, "Vào KDC", "🏘️ Bắt đầu khu dân cư (AI học)", SafetyCategory.BIEN_BAO, 50)
+                else SignOption(VietnamSignKind.RESIDENTIAL_END, "Hết KDC", "🛣️ Hết khu dân cư (AI học)", SafetyCategory.BIEN_BAO, 80),
+                if (isStartSign) SignOption(VietnamSignKind.NO_OVERTAKING_START, "Cấm vượt", "⚠️ Bắt đầu cấm vượt (AI học)", SafetyCategory.BIEN_BAO, 0)
+                else SignOption(VietnamSignKind.NO_OVERTAKING_END, "Hết cấm vượt", "✅ Hết cấm vượt (AI học)", SafetyCategory.BIEN_BAO, 0),
+                SignOption(VietnamSignKind.CAMERA_PHAT_NGUOI, "Cam nguội", "📷 Camera phạt nguội (AI học)", SafetyCategory.CAMERA_PHAT_NGUOI, 50),
+                SignOption(VietnamSignKind.CAMERA_DEN_DO, "Cam đèn đỏ", "🚦 Camera đèn đỏ (AI học)", SafetyCategory.CAMERA_DEN_DO, 50)
+            )
+            options.forEach { opt ->
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .background(Color(0xFF1E1B4B), RoundedCornerShape(10.dp))
                         .border(1.dp, Color(0xFF6366F1), RoundedCornerShape(10.dp))
                         .clickable {
-                            onLearnSafetyPoint("$emoji $label (AI học)", catSpd.first, catSpd.second)
+                            onLearnSafetyPoint(opt.learnTitle, opt.cat, opt.spd)
                             onClose()
                         }
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(emoji, fontSize = 18.sp)
-                    Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    VietnamTrafficSignIcon(kind = opt.kind, size = 34.dp)
+                    Text(opt.label, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(40, 50, 60, 80, 100).forEach { spd ->
+
+        // Biển giới hạn tốc độ chuẩn QCVN (Bắt đầu P.127 / Kết thúc DP.134)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(40, 50, 60, 80, 100, 120).forEach { spd ->
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
-                        .border(1.dp, Color(0xFFEF4444), RoundedCornerShape(10.dp))
+                        .border(1.dp, if (isStartSign) Color(0xFFEF4444) else Color(0xFF64748B), RoundedCornerShape(10.dp))
                         .clickable {
-                            onLearnSafetyPoint("🛑 Biển tốc độ $spd km/h (AI học)", SafetyCategory.CAMERA_TOC_DO, spd)
+                            val title = if (isStartSign) "🛑 Biển tốc độ $spd km/h (AI học)" else "✅ Hết giới hạn tốc độ $spd km/h (AI học)"
+                            val cat = if (isStartSign) SafetyCategory.BIEN_BAO else SafetyCategory.BIEN_BAO
+                            val targetSpd = if (isStartSign) spd else 80
+                            onLearnSafetyPoint(title, cat, targetSpd)
                             onClose()
                         }
-                        .padding(vertical = 7.dp),
+                        .padding(vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("$spd", color = Color(0xFFFCA5A5), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    VietnamTrafficSignIcon(
+                        kind = if (isStartSign) VietnamSignKind.SPEED_LIMIT_START else VietnamSignKind.SPEED_LIMIT_END,
+                        valueText = "$spd",
+                        size = 34.dp
+                    )
                 }
             }
         }

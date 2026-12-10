@@ -24,9 +24,9 @@ data class ConeAlert(val point: SafetyPoint, val distanceMeters: Int)
 
 object ForwardConeEngine {
     fun ttcRangeMeters(speedKmh: Int): Double = when {
-        speedKmh < 50 -> 650.0
-        speedKmh <= 80 -> 1000.0
-        else -> 1500.0
+        speedKmh < 50 -> 850.0
+        speedKmh <= 80 -> 1300.0
+        else -> 1800.0
     }
 
     fun scan(
@@ -43,13 +43,19 @@ object ForwardConeEngine {
             if (dist > maxDist) return@mapNotNull null
             val bearingToPt = bearingDegrees(carLat, carLon, pt.lat, pt.lon)
             val diffToPt = angleDiff(carBearingDeg, bearingToPt)
-            val sameDir = pt.bearingDeg == 0.0 || angleDiff(carBearingDeg, pt.bearingDeg) <= 55.0
+            val onActiveRoute = routeCoords.isNotEmpty() && isNearRoute(pt.lat, pt.lon, routeCoords, 60.0)
+
+            val sameDir = pt.bearingDeg == 0.0 ||
+                angleDiff(carBearingDeg, pt.bearingDeg) <= if (onActiveRoute) 95.0 else 75.0
             if (!sameDir) return@mapNotNull null
 
-            val onActiveRoute = routeCoords.isNotEmpty() && isNearRoute(pt.lat, pt.lon, routeCoords, 45.0)
-            val inCone = if (onActiveRoute) diffToPt <= 85.0 else diffToPt <= 55.0
+            val inCone = if (onActiveRoute) {
+                diffToPt <= 95.0 || dist <= 90.0
+            } else {
+                diffToPt <= 65.0 || dist <= 60.0
+            }
             if (inCone) ConeAlert(pt, dist.roundToInt()) else null
-        }.sortedBy { it.distanceMeters }.take(3)
+        }.sortedBy { it.distanceMeters }.take(4)
     }
 
     private fun isNearRoute(
