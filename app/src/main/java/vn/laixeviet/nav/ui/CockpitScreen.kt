@@ -147,7 +147,6 @@ class CockpitCallbacks(
 )
 
 @Composable
-@Composable
 fun CockpitOverlay(
     state: CockpitUiState,
     cb: CockpitCallbacks,
