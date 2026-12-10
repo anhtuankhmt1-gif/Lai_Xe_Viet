@@ -493,13 +493,13 @@ object RoutingClient {
     suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {
         runCatching {
             val query = "[out:json][timeout:10];(" +
-                "node["highway"="speed_camera"](around:25000,$lat,$lon);" +
-                "node["man_made"="surveillance"](around:18000,$lat,$lon);" +
-                "node["highway"="traffic_signals"](around:15000,$lat,$lon);" +
-                "node["traffic_sign"](around:18000,$lat,$lon);" +
-                "node["hazard"](around:18000,$lat,$lon);" +
-                "node["railway"="level_crossing"](around:15000,$lat,$lon);" +
-                "way["motor_vehicle"="no"](around:12000,$lat,$lon);" +
+                "node['highway'='speed_camera'](around:25000,$lat,$lon);" +
+                "node['man_made'='surveillance'](around:18000,$lat,$lon);" +
+                "node['highway'='traffic_signals'](around:15000,$lat,$lon);" +
+                "node['traffic_sign'](around:18000,$lat,$lon);" +
+                "node['hazard'](around:18000,$lat,$lon);" +
+                "node['railway'='level_crossing'](around:15000,$lat,$lon);" +
+                "way['motor_vehicle'='no'](around:12000,$lat,$lon);" +
                 ");out center 90;"
             val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
             val conn = (url.openConnection() as HttpURLConnection).apply {
