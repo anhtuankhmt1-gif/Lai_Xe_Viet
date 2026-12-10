@@ -46,7 +46,10 @@ object OtaUpdateManager {
             val json = JSONObject(body)
             val tag = json.optString("tag_name", "v1.2.0")
             val name = json.optString("name", tag)
-            val changelog = json.optString("body", "Cải thiện hiệu năng và dữ liệu giao thông.")
+            val rawChangelog = json.optString("body", "Cải thiện hiệu năng và dữ liệu giao thông.")
+            val changelog = rawChangelog
+                .replace(Regex("vietmap\\s*live", RegexOption.IGNORE_CASE), "Lái Xe Việt")
+                .replace(Regex("vietmap", RegexOption.IGNORE_CASE), "Lái Xe Việt")
             val published = json.optString("published_at", "").take(10)
 
             val assets = json.optJSONArray("assets")

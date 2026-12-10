@@ -312,6 +312,111 @@ object RoutingClient {
             .take(12)
     }
 
+    private fun parseOsrmResponse(body: String, destName: String, toLat: Double, toLon: Double): List<NavRoute> {
+        val root = JSONObject(body)
+        if (root.optString("code", "Ok") != "Ok") return emptyList()
+        val routesArr = root.optJSONArray("routes") ?: return emptyList()
+        val out = mutableListOf<NavRoute>()
+
+        for (rIdx in 0 until routesArr.length().coerceAtMost(3)) {
+            val routeObj = routesArr.getJSONObject(rIdx)
+            val coordsArr = routeObj.getJSONObject("geometry").getJSONArray("coordinates")
+            val coords = List(coordsArr.length()) { i ->
+                val pt = coordsArr.getJSONArray(i)
+                pt.getDouble(1) to pt.getDouble(0)
+            }
+            if (coords.size < 2) continue
+
+            val speedsList = mutableListOf<Double>()
+            val stepsList = mutableListOf<RouteStep>()
+            val majorRoads = mutableListOf<String>()
+            val legs = routeObj.optJSONArray("legs")
+            if (legs != null && legs.length() > 0) {
+                val leg0 = legs.getJSONObject(0)
+                val speedArr = leg0.optJSONObject("annotation")?.optJSONArray("speed")
+                if (speedArr != null) {
+                    for (i in 0 until speedArr.length()) {
+                        speedsList.add(speedArr.optDouble(i, 13.8) * 3.6)
+                    }
+                }
+                val stepsArr = leg0.optJSONArray("steps")
+                if (stepsArr != null) {
+                    for (i in 0 until stepsArr.length()) {
+                        val st = stepsArr.getJSONObject(i)
+                        val man = st.getJSONObject("maneuver")
+                        val loc = man.getJSONArray("location")
+                        val type = man.optString("type", "continue")
+                        val mod = man.optString("modifier", "")
+                        val rawRoad = st.optString("name", "")
+                        val road = rawRoad.ifBlank { "Đường phía trước" }
+                        if (rawRoad.isNotBlank() && !majorRoads.contains(rawRoad) && majorRoads.size < 4) {
+                            majorRoads.add(rawRoad)
+                        }
+                        val dist = st.optDouble("distance", 0.0).roundToInt()
+                        val dur = st.optDouble("duration", 1.0).coerceAtLeast(1.0)
+                        val avgSpd = (dist / dur) * 3.6
+                        val parsedLanes = mutableListOf<LaneInfo>()
+                        val interArr = st.optJSONArray("intersections")
+                        if (interArr != null && interArr.length() > 0) {
+                            val lanesArr = interArr.getJSONObject(0).optJSONArray("lanes")
+                            if (lanesArr != null) {
+                                for (li in 0 until lanesArr.length()) {
+                                    val laneObj = lanesArr.getJSONObject(li)
+                                    val indsArr = laneObj.optJSONArray("indications")
+                                    val inds = if (indsArr != null) List(indsArr.length()) { k -> indsArr.getString(k) } else emptyList()
+                                    parsedLanes.add(LaneInfo(inds, laneObj.optBoolean("valid", false)))
+                                }
+                            }
+                        }
+                        stepsList.add(
+                            RouteStep(
+                                instruction = translateManeuver(type, mod, road),
+                                roadName = road,
+                                distanceMeters = dist,
+                                lat = loc.getDouble(1),
+                                lon = loc.getDouble(0),
+                                speedLimitKmh = inferSpeedLimitKmh(road, avgSpd),
+                                lanes = parsedLanes
+                            )
+                        )
+                    }
+                }
+            }
+
+            val label = if (rIdx == 0) "Tuyến chính (Nhanh nhất)" else "Tuyến thay thế $rIdx"
+            val summary = majorRoads.joinToString(" → ").ifBlank { "Đường bộ Việt Nam" }
+            out.add(
+                NavRoute(
+                    routeLabel = label,
+                    summaryRoads = summary,
+                    destinationName = destName,
+                    destLat = toLat,
+                    destLon = toLon,
+                    totalDistanceMeters = routeObj.optDouble("distance", 0.0).roundToInt(),
+                    totalDurationSec = routeObj.optDouble("duration", 0.0).roundToInt(),
+                    coordinates = coords,
+                    segmentSpeedsKmh = speedsList,
+                    steps = stepsList
+                )
+            )
+        }
+        return out
+    }
+
+    private fun queryOsrmUrl(urlStr: String, destName: String, toLat: Double, toLon: Double): List<NavRoute> {
+        return runCatching {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "LaiXeVietNav/1.5")
+                connectTimeout = 12000
+                readTimeout = 18000
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            parseOsrmResponse(body, destName, toLat, toLon)
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun fetchRoadRoutes(
         fromLat: Double,
         fromLon: Double,
@@ -321,111 +426,26 @@ object RoutingClient {
         avoidTolls: Boolean = false,
         avoidMotorways: Boolean = false
     ): List<NavRoute> = withContext(Dispatchers.IO) {
-        val osrmRoutes = runCatching {
-            val excludes = buildList {
-                if (avoidTolls) add("toll")
-                if (avoidMotorways) add("motorway")
+        val excludes = buildList {
+            if (avoidTolls) add("toll")
+            if (avoidMotorways) add("motorway")
+        }
+        val excludeParam = if (excludes.isNotEmpty()) "&exclude=${excludes.joinToString(",")}" else ""
+        val endpoints = buildList {
+            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true$excludeParam")
+            if (excludeParam.isNotEmpty()) {
+                add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true")
             }
-            val excludeParam = if (excludes.isNotEmpty()) "&exclude=${excludes.joinToString(",")}" else ""
-            val url = URL(
-                "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true$excludeParam"
-            )
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "LaiXeVietNav/1.3")
-                connectTimeout = 8000
-                readTimeout = 8000
+            add("https://routing.openstreetmap.de/routed-car/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true$excludeParam")
+            if (excludeParam.isNotEmpty()) {
+                add("https://routing.openstreetmap.de/routed-car/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&alternatives=true")
             }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val root = JSONObject(body)
-            val routesArr = root.optJSONArray("routes") ?: return@runCatching emptyList()
-            val out = mutableListOf<NavRoute>()
+        }
 
-            for (rIdx in 0 until routesArr.length().coerceAtMost(3)) {
-                val routeObj = routesArr.getJSONObject(rIdx)
-                val coordsArr = routeObj.getJSONObject("geometry").getJSONArray("coordinates")
-                val coords = List(coordsArr.length()) { i ->
-                    val pt = coordsArr.getJSONArray(i)
-                    pt.getDouble(1) to pt.getDouble(0)
-                }
-
-                val speedsList = mutableListOf<Double>()
-                val stepsList = mutableListOf<RouteStep>()
-                val majorRoads = mutableListOf<String>()
-                val legs = routeObj.optJSONArray("legs")
-                if (legs != null && legs.length() > 0) {
-                    val leg0 = legs.getJSONObject(0)
-                    val speedArr = leg0.optJSONObject("annotation")?.optJSONArray("speed")
-                    if (speedArr != null) {
-                        for (i in 0 until speedArr.length()) {
-                            speedsList.add(speedArr.optDouble(i, 13.8) * 3.6)
-                        }
-                    }
-                    val stepsArr = leg0.optJSONArray("steps")
-                    if (stepsArr != null) {
-                        for (i in 0 until stepsArr.length()) {
-                            val st = stepsArr.getJSONObject(i)
-                            val man = st.getJSONObject("maneuver")
-                            val loc = man.getJSONArray("location")
-                            val type = man.optString("type", "continue")
-                            val mod = man.optString("modifier", "")
-                            val rawRoad = st.optString("name", "")
-                            val road = rawRoad.ifBlank { "Đường phía trước" }
-                            if (rawRoad.isNotBlank() && !majorRoads.contains(rawRoad) && majorRoads.size < 3) {
-                                majorRoads.add(rawRoad)
-                            }
-                            val dist = st.optDouble("distance", 0.0).roundToInt()
-                            val dur = st.optDouble("duration", 1.0).coerceAtLeast(1.0)
-                            val avgSpd = (dist / dur) * 3.6
-                            val parsedLanes = mutableListOf<LaneInfo>()
-                            val interArr = st.optJSONArray("intersections")
-                            if (interArr != null && interArr.length() > 0) {
-                                val lanesArr = interArr.getJSONObject(0).optJSONArray("lanes")
-                                if (lanesArr != null) {
-                                    for (li in 0 until lanesArr.length()) {
-                                        val laneObj = lanesArr.getJSONObject(li)
-                                        val indsArr = laneObj.optJSONArray("indications")
-                                        val inds = if (indsArr != null) List(indsArr.length()) { k -> indsArr.getString(k) } else emptyList()
-                                        parsedLanes.add(LaneInfo(inds, laneObj.optBoolean("valid", false)))
-                                    }
-                                }
-                            }
-                            stepsList.add(
-                                RouteStep(
-                                    instruction = translateManeuver(type, mod, road),
-                                    roadName = road,
-                                    distanceMeters = dist,
-                                    lat = loc.getDouble(1),
-                                    lon = loc.getDouble(0),
-                                    speedLimitKmh = inferSpeedLimitKmh(road, avgSpd),
-                                    lanes = parsedLanes
-                                )
-                            )
-                        }
-                    }
-                }
-
-                val label = if (rIdx == 0) "Tuyến chính (Nhanh nhất)" else "Tuyến thay thế $rIdx"
-                val summary = majorRoads.joinToString(" → ").ifBlank { "Đường bộ Việt Nam" }
-                out.add(
-                    NavRoute(
-                        routeLabel = label,
-                        summaryRoads = summary,
-                        destinationName = destName,
-                        destLat = toLat,
-                        destLon = toLon,
-                        totalDistanceMeters = routeObj.optDouble("distance", 0.0).roundToInt(),
-                        totalDurationSec = routeObj.optDouble("duration", 0.0).roundToInt(),
-                        coordinates = coords,
-                        segmentSpeedsKmh = speedsList,
-                        steps = stepsList
-                    )
-                )
-            }
-            out
-        }.getOrDefault(emptyList())
-
-        if (osrmRoutes.isNotEmpty()) return@withContext osrmRoutes
+        for (ep in endpoints) {
+            val res = queryOsrmUrl(ep, destName, toLat, toLon)
+            if (res.isNotEmpty()) return@withContext res
+        }
 
         val totalDist = haversineMeters(fromLat, fromLon, toLat, toLon).roundToInt().coerceAtLeast(500)
         val stepsCount = 30
@@ -435,8 +455,8 @@ object RoutingClient {
         }
         listOf(
             NavRoute(
-                routeLabel = "Tuyến dự phòng (Trực tiếp)",
-                summaryRoads = "Quốc lộ 1A",
+                routeLabel = "Tuyến ngoại tuyến (Chưa tải được bản đồ đường)",
+                summaryRoads = "Đang dùng hướng tuyến tạm",
                 destinationName = destName,
                 destLat = toLat,
                 destLon = toLon,
@@ -445,7 +465,7 @@ object RoutingClient {
                 coordinates = pts,
                 segmentSpeedsKmh = List(stepsCount) { 60.0 },
                 steps = listOf(
-                    RouteStep("Đi thẳng hướng $destName", "Quốc lộ 1A", totalDist, toLat, toLon, 60)
+                    RouteStep("Đi thẳng hướng $destName", "Đang chờ kết nối mạng", totalDist, toLat, toLon, 60)
                 )
             )
         )

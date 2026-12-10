@@ -51,9 +51,9 @@ data class EvStation(
 )
 
 enum class VoiceProfile(val label: String, val pitch: Float, val rate: Float) {
-    NU_CHUAN("Nữ chuẩn", 1.12f, 1.0f),
-    NAM_TRAM("Nam trầm", 0.82f, 0.96f),
-    NHANH_GON("Nhanh gọn", 1.05f, 1.18f)
+    NU_CHUAN("Nữ chuẩn", 1.02f, 1.0f),
+    NAM_TRAM("Nam chuẩn", 0.95f, 0.97f),
+    NHANH_GON("Nhanh gọn", 1.02f, 1.16f)
 }
 
 enum class AudioMode(val label: String) {
@@ -109,7 +109,8 @@ data class CockpitUiState(
     val voiceProfile: VoiceProfile,
     val searchResults: List<SearchPlace>,
     val recentSearches: List<SearchPlace>,
-    val isSearching: Boolean
+    val isSearching: Boolean,
+    val learnedCount: Int = 0
 )
 
 class CockpitCallbacks(
@@ -147,7 +148,10 @@ class CockpitCallbacks(
     val onDownloadPresetOfflineRegion: (OfflinePresetRegion) -> Unit,
     val onDeleteOfflineRegion: (Long) -> Unit,
     val onRefreshOfflineRegions: () -> Unit,
-    val onDownloadAndInstallUpdate: (String) -> Unit
+    val onDownloadAndInstallUpdate: (String) -> Unit,
+    val onSaveSettings: () -> Unit,
+    val onLearnSafetyPoint: (String, SafetyCategory, Int) -> Unit,
+    val onClearLearnedPoints: () -> Unit
 )
 
 @Composable
@@ -246,12 +250,6 @@ fun CockpitOverlay(
             ) {
                 Text("🤖", fontSize = 22.sp)
             }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xD9020617))
-            )
         }
 
         if (showMapStylePicker) {
@@ -276,8 +274,12 @@ fun CockpitOverlay(
 
         if (showReportSheet) {
             IncidentReportSheet(
+                learnedCount = state.learnedCount,
                 onReportIncident = cb.onReportIncident,
-                onClose = { showReportSheet = false }
+                onLearnSafetyPoint = cb.onLearnSafetyPoint,
+                onClearLearnedPoints = cb.onClearLearnedPoints,
+                onClose = { showReportSheet = false },
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
 
@@ -286,7 +288,12 @@ fun CockpitOverlay(
                 routes = state.routes,
                 selectedRouteIndex = state.selectedRouteIndex,
                 activeRoute = activeRoute,
-                onSelectRouteIndex = cb.onSelectRouteIndex,
+                settings = state.settings,
+                onUpdateSettings = cb.onUpdateSettings,
+                onSelectRouteIndex = { idx ->
+                    cb.onSelectRouteIndex(idx)
+                    cb.onPreviewRouteOverview()
+                },
                 onStartNavigationMode = cb.onStartNavigationMode,
                 onClose = { showRouteDetailsSheet = false },
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -1146,66 +1153,105 @@ private fun UnifiedAiSearchSheet(
 
 @Composable
 private fun IncidentReportSheet(
+    learnedCount: Int,
     onReportIncident: (String, String) -> Unit,
-    onClose: () -> Unit
+    onLearnSafetyPoint: (String, SafetyCategory, Int) -> Unit,
+    onClearLearnedPoints: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { onClose() }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
+            .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(20.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.Center)
-                .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
-                .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(20.dp))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {}
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("⚠️ Báo cáo sự cố giao thông", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text("Đóng", color = Color(0xFF94A3B8), fontSize = 13.sp,
-                    modifier = Modifier.clickable { onClose() }.padding(4.dp))
-            }
+            Text("⚠️ Báo cáo & AI Học Biển Báo", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("Đóng", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onClose() }.padding(4.dp))
+        }
+
+        Text("🧠 Bổ sung để AI tự học tại vị trí này (đã học $learnedCount điểm):", color = Color(0xFFA5B4FC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
-                listOf("🚗" to "Kẹt xe", "💥" to "Tai nạn", "🚧" to "Thi công", "⚠️" to "Vật cản"),
-                listOf("🌊" to "Đường ngập", "👮" to "CSGT / Cam", "🚦" to "Sai tốc độ", "🪧" to "Sai biển báo")
-            ).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    rowItems.forEach { (emoji, label) ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-                                .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onReportIncident(label, emoji)
-                                    onClose()
-                                }
-                                .padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(emoji, fontSize = 22.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Triple("📷", "Cam nguội", SafetyCategory.CAMERA_PHAT_NGUOI to 50),
+                Triple("🚦", "Cam đèn đỏ", SafetyCategory.CAMERA_DEN_DO to 50),
+                Triple("🏘️", "Khu dân cư", SafetyCategory.BIEN_BAO to 50),
+                Triple("🚫", "Đường cấm", SafetyCategory.BIEN_BAO to 40)
+            ).forEach { (emoji, label, catSpd) ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(Color(0xFF1E1B4B), RoundedCornerShape(10.dp))
+                        .border(1.dp, Color(0xFF6366F1), RoundedCornerShape(10.dp))
+                        .clickable {
+                            onLearnSafetyPoint("$emoji $label (AI học)", catSpd.first, catSpd.second)
+                            onClose()
                         }
-                    }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(emoji, fontSize = 18.sp)
+                    Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(40, 50, 60, 80, 100).forEach { spd ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                        .border(1.dp, Color(0xFFEF4444), RoundedCornerShape(10.dp))
+                        .clickable {
+                            onLearnSafetyPoint("🛑 Biển tốc độ $spd km/h (AI học)", SafetyCategory.CAMERA_TOC_DO, spd)
+                            onClose()
+                        }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("$spd", color = Color(0xFFFCA5A5), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+
+        Text("🚨 Báo cáo sự cố tức thời:", color = Color(0xFFFBBF24), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("🚗" to "Kẹt xe", "💥" to "Tai nạn", "🚧" to "Thi công", "🌊" to "Đường ngập").forEach { (emoji, label) ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
+                        .clickable {
+                            onReportIncident(label, emoji)
+                            onClose()
+                        }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(emoji, fontSize = 18.sp)
+                    Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (learnedCount > 0) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Text(
+                    "🗑️ Xóa dữ liệu AI đã học ($learnedCount)",
+                    color = Color(0xFFF87171),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onClearLearnedPoints() }.padding(4.dp)
+                )
             }
         }
     }
@@ -1216,6 +1262,8 @@ private fun RouteDetailsSheet(
     routes: List<NavRoute>,
     selectedRouteIndex: Int,
     activeRoute: NavRoute,
+    settings: AppSettings,
+    onUpdateSettings: (AppSettings) -> Unit,
     onSelectRouteIndex: (Int) -> Unit,
     onStartNavigationMode: () -> Unit,
     onClose: () -> Unit,
@@ -1224,52 +1272,95 @@ private fun RouteDetailsSheet(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(max = 390.dp)
             .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
             .border(1.dp, Color(0xFF334155), RoundedCornerShape(20.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("🗺️ Tuyến đường & Chi tiết lộ trình", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("🗺️ Chọn tuyến & Chi tiết lộ trình", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text("Đóng", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { onClose() }.padding(4.dp))
         }
 
-        routes.forEachIndexed { idx, r ->
-            val isSel = idx == selectedRouteIndex
-            val km = r.totalDistanceMeters / 1000.0
-            val mins = (r.totalDurationSec / 60).coerceAtLeast(1)
-            Column(
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (isSel) Color(0xFF1E3A8A) else Color(0xFF1E293B), RoundedCornerShape(12.dp))
-                    .border(1.dp, if (isSel) Color(0xFF60A5FA) else Color(0xFF334155), RoundedCornerShape(12.dp))
-                    .clickable { onSelectRouteIndex(idx) }
-                    .padding(10.dp)
+                    .weight(1f)
+                    .background(if (settings.avoidTolls) Color(0xFF1E3A8A) else Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                    .border(1.dp, if (settings.avoidTolls) Color(0xFF60A5FA) else Color(0xFF334155), RoundedCornerShape(10.dp))
+                    .clickable { onUpdateSettings(settings.copy(avoidTolls = !settings.avoidTolls)) }
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(r.routeLabel, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text(String.format("%.1f km · %d phút", km, mins), color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                Text("Qua: ${r.summaryRoads}", color = Color(0xFFCBD5E1), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (settings.avoidTolls) "✓ Tránh trạm BOT" else "Tránh trạm BOT", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(if (settings.avoidMotorways) Color(0xFF1E3A8A) else Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                    .border(1.dp, if (settings.avoidMotorways) Color(0xFF60A5FA) else Color(0xFF334155), RoundedCornerShape(10.dp))
+                    .clickable { onUpdateSettings(settings.copy(avoidMotorways = !settings.avoidMotorways)) }
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(if (settings.avoidMotorways) "✓ Tránh cao tốc" else "Tránh cao tốc", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        Text("Chi tiết từng chặng rẽ (${activeRoute.steps.size} chặng):", color = Color(0xFF94A3B8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            routes.forEachIndexed { idx, r ->
+                val isSel = idx == selectedRouteIndex
+                val km = r.totalDistanceMeters / 1000.0
+                val mins = (r.totalDurationSec / 60).coerceAtLeast(1)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isSel) Color(0xFF1E3A8A) else Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                        .border(1.5.dp, if (isSel) Color(0xFF60A5FA) else Color(0xFF334155), RoundedCornerShape(12.dp))
+                        .clickable { onSelectRouteIndex(idx) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            (if (isSel) "✓ " else "") + r.routeLabel,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(String.format("%.1f km · %d phút", km, mins), color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("Qua: ${r.summaryRoads}", color = Color(0xFFCBD5E1), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        Text("Chi tiết từng chặng rẽ (${activeRoute.steps.size} chặng):", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        LazyColumn(modifier = Modifier.weight(1f, fill = false).heightIn(min = 90.dp, max = 160.dp)) {
             itemsIndexed(activeRoute.steps) { idx, st ->
+                val lowerIns = st.instruction.lowercase()
+                val stepIcon = when {
+                    lowerIns.contains("trái") -> "⬅️"
+                    lowerIns.contains("phải") -> "➡️"
+                    lowerIns.contains("vòng xuyến") -> "🔄"
+                    lowerIns.contains("quay đầu") -> "↩️"
+                    lowerIns.contains("đích") || lowerIns.contains("hoàn thành") -> "🏁"
+                    else -> "⬆️"
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text(stepIcon, fontSize = 14.sp, modifier = Modifier.padding(end = 6.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("${idx + 1}. ${st.instruction}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Text("Tốc độ thực: ${st.speedLimitKmh} km/h", color = Color(0xFFFBBF24), fontSize = 10.sp)
+                        Text("${st.roadName} · Giới hạn ${st.speedLimitKmh} km/h", color = Color(0xFFFBBF24), fontSize = 10.sp)
                     }
                     Text(
                         if (st.distanceMeters >= 1000) String.format("%.1f km", st.distanceMeters / 1000.0) else "${st.distanceMeters} m",
@@ -1449,6 +1540,28 @@ private fun SettingsModalSheet(
                 }
 
                 SettingsTab.UPDATE -> SettingsUpdateTabContent(state = state, cb = cb)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = {
+                    cb.onSaveSettings()
+                    onClose()
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
+            ) {
+                Text("💾 Lưu cài đặt", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            Button(
+                onClick = onClose,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
+            ) {
+                Text("Đóng", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -1660,13 +1773,15 @@ private fun SettingsUpdateTabContent(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text("✨ Thông tin cập nhật thêm", color = Color(0xFFFBBF24), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        val notes = latestRelease?.changelog ?: """
+        val notes = (latestRelease?.changelog ?: """
             • Nâng cấp bản đồ 3 chế độ (3D Sáng, Ban đêm, Vệ tinh) & nút 2D/3D, Zoom +/-
             • Sửa tìm đường toàn quốc tức thì (hỗ trợ gõ không dấu)
             • Sửa chế độ giả lập di chuyển mượt kèm tuyến dự phòng
             • Tốc độ thực Thông tư 38/2024 & cự ly an toàn 35m–100m
             • Trợ lý AI & tìm đường giọng nói, cập nhật OTA qua GitHub
-        """.trimIndent()
+        """.trimIndent())
+            .replace(Regex("vietmap\\s*live", RegexOption.IGNORE_CASE), "Lái Xe Việt")
+            .replace(Regex("vietmap", RegexOption.IGNORE_CASE), "Lái Xe Việt")
         Text(notes, color = Color(0xFFCBD5E1), fontSize = 11.sp)
     }
 

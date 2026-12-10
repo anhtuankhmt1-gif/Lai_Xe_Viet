@@ -1,5 +1,8 @@
 package vn.laixeviet.nav.engine
 
+import android.content.Context
+import vn.laixeviet.nav.ui.VoiceProfile
+
 enum class RerouteSensitivity(val label: String, val thresholdMeters: Double) {
     LOW("Thấp", 60.0),
     MEDIUM("Trung bình", 35.0),
@@ -78,3 +81,86 @@ data class AppSettings(
     val showEvStations: Boolean = true,
     val isConvoyEnabled: Boolean = false
 )
+
+object SettingsStore {
+    private const val PREFS_NAME = "laixeviet_settings_prefs"
+
+    fun load(context: Context): Pair<AppSettings, VoiceProfile> {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val def = AppSettings()
+        val settings = AppSettings(
+            mapStyleMode = enumValueOrDefault(p.getString("mapStyleMode", null), def.mapStyleMode),
+            is3dPerspective = p.getBoolean("is3dPerspective", def.is3dPerspective),
+            vehicleIconStyle = enumValueOrDefault(p.getString("vehicleIconStyle", null), def.vehicleIconStyle),
+            vehicleColor = enumValueOrDefault(p.getString("vehicleColor", null), def.vehicleColor),
+            offlineModeEnabled = p.getBoolean("offlineModeEnabled", def.offlineModeEnabled),
+            autoCacheRouteTiles = p.getBoolean("autoCacheRouteTiles", def.autoCacheRouteTiles),
+            dingOnAlert = p.getBoolean("dingOnAlert", def.dingOnAlert),
+            showCameraLayer = p.getBoolean("showCameraLayer", def.showCameraLayer),
+            vehicleType = enumValueOrDefault(p.getString("vehicleType", null), def.vehicleType),
+            peakHourRestrictions = p.getBoolean("peakHourRestrictions", def.peakHourRestrictions),
+            speedWarningMargin = p.getInt("speedWarningMargin", def.speedWarningMargin),
+            turnAnnounceMeters = p.getInt("turnAnnounceMeters", def.turnAnnounceMeters),
+            rerouteSensitivity = enumValueOrDefault(p.getString("rerouteSensitivity", null), def.rerouteSensitivity),
+            focusNavigationMode = p.getBoolean("focusNavigationMode", def.focusNavigationMode),
+            routeLineColorMode = enumValueOrDefault(p.getString("routeLineColorMode", null), def.routeLineColorMode),
+            showTrafficLayer = p.getBoolean("showTrafficLayer", def.showTrafficLayer),
+            showTollAlerts = p.getBoolean("showTollAlerts", def.showTollAlerts),
+            showRestStops = p.getBoolean("showRestStops", def.showRestStops),
+            avoidTolls = p.getBoolean("avoidTolls", def.avoidTolls),
+            avoidMotorways = p.getBoolean("avoidMotorways", def.avoidMotorways),
+            aiGpsLatencyReduction = p.getBoolean("aiGpsLatencyReduction", def.aiGpsLatencyReduction),
+            aiGpsDenoise = p.getBoolean("aiGpsDenoise", def.aiGpsDenoise),
+            gpsSpeedOffsetKmh = p.getInt("gpsSpeedOffsetKmh", def.gpsSpeedOffsetKmh),
+            saveTripHistory = p.getBoolean("saveTripHistory", def.saveTripHistory),
+            showFloatingAiBubble = p.getBoolean("showFloatingAiBubble", def.showFloatingAiBubble),
+            allowAndroidAuto = p.getBoolean("allowAndroidAuto", def.allowAndroidAuto),
+            alertSideRight = p.getBoolean("alertSideRight", def.alertSideRight),
+            showEvStations = p.getBoolean("showEvStations", def.showEvStations),
+            isConvoyEnabled = p.getBoolean("isConvoyEnabled", def.isConvoyEnabled)
+        )
+        val voice = enumValueOrDefault(p.getString("voiceProfile", null), VoiceProfile.NU_CHUAN)
+        return settings to voice
+    }
+
+    fun save(context: Context, settings: AppSettings, voiceProfile: VoiceProfile) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+            putString("mapStyleMode", settings.mapStyleMode.name)
+            putBoolean("is3dPerspective", settings.is3dPerspective)
+            putString("vehicleIconStyle", settings.vehicleIconStyle.name)
+            putString("vehicleColor", settings.vehicleColor.name)
+            putBoolean("offlineModeEnabled", settings.offlineModeEnabled)
+            putBoolean("autoCacheRouteTiles", settings.autoCacheRouteTiles)
+            putBoolean("dingOnAlert", settings.dingOnAlert)
+            putBoolean("showCameraLayer", settings.showCameraLayer)
+            putString("vehicleType", settings.vehicleType.name)
+            putBoolean("peakHourRestrictions", settings.peakHourRestrictions)
+            putInt("speedWarningMargin", settings.speedWarningMargin)
+            putInt("turnAnnounceMeters", settings.turnAnnounceMeters)
+            putString("rerouteSensitivity", settings.rerouteSensitivity.name)
+            putBoolean("focusNavigationMode", settings.focusNavigationMode)
+            putString("routeLineColorMode", settings.routeLineColorMode.name)
+            putBoolean("showTrafficLayer", settings.showTrafficLayer)
+            putBoolean("showTollAlerts", settings.showTollAlerts)
+            putBoolean("showRestStops", settings.showRestStops)
+            putBoolean("avoidTolls", settings.avoidTolls)
+            putBoolean("avoidMotorways", settings.avoidMotorways)
+            putBoolean("aiGpsLatencyReduction", settings.aiGpsLatencyReduction)
+            putBoolean("aiGpsDenoise", settings.aiGpsDenoise)
+            putInt("gpsSpeedOffsetKmh", settings.gpsSpeedOffsetKmh)
+            putBoolean("saveTripHistory", settings.saveTripHistory)
+            putBoolean("showFloatingAiBubble", settings.showFloatingAiBubble)
+            putBoolean("allowAndroidAuto", settings.allowAndroidAuto)
+            putBoolean("alertSideRight", settings.alertSideRight)
+            putBoolean("showEvStations", settings.showEvStations)
+            putBoolean("isConvoyEnabled", settings.isConvoyEnabled)
+            putString("voiceProfile", voiceProfile.name)
+            apply()
+        }
+    }
+
+    private inline fun <reified T : Enum<T>> enumValueOrDefault(name: String?, default: T): T {
+        if (name.isNullOrBlank()) return default
+        return runCatching { enumValueOf<T>(name) }.getOrDefault(default)
+    }
+}

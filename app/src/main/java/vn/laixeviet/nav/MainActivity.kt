@@ -221,7 +221,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var manualZoomUntilMs by remember { mutableLongStateOf(0L) }
             var speedKmh by remember { mutableIntStateOf(0) }
             var speedLimit by remember { mutableIntStateOf(50) }
-            var settings by remember { mutableStateOf(AppSettings()) }
+            val initialSaved = remember { SettingsStore.load(this@MainActivity) }
+            var settings by remember { mutableStateOf(initialSaved.first) }
             var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
             var updateStatusText by remember { mutableStateOf<String?>(null) }
             var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -237,13 +238,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var lastRerouteMs by remember { mutableLongStateOf(0L) }
             var lastSpeedWarnMs by remember { mutableLongStateOf(0L) }
             var audioMode by remember { mutableStateOf(AudioMode.ALL) }
-            var voiceProfile by remember { mutableStateOf(VoiceProfile.NU_CHUAN) }
+            var voiceProfile by remember { mutableStateOf(initialSaved.second) }
             var isOffRoute by remember { mutableStateOf(false) }
             var pinnedLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
             var aiReplyBanner by remember { mutableStateOf<String?>(null) }
             var routes by remember { mutableStateOf<List<NavRoute>>(emptyList()) }
             var selectedRouteIndex by remember { mutableIntStateOf(0) }
-            var safetyPoints by remember { mutableStateOf(baseSafetyPoints) }
+            var learnedPoints by remember { mutableStateOf(LearnedSafetyStore.loadAll(this@MainActivity)) }
+            var safetyPoints by remember { mutableStateOf((baseSafetyPoints + learnedPoints).distinctBy { it.id }) }
             var searchResults by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
             var recentSearches by remember { mutableStateOf(OfflineRouteCache.loadRecentSearches(this@MainActivity)) }
             var incidents by remember {
@@ -301,6 +303,50 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            fun applyVoiceProfile(profile: VoiceProfile) {
+                val engine = tts ?: return
+                runCatching {
+                    val viVoices = engine.voices?.filter {
+                        it.locale.language.equals("vi", ignoreCase = true)
+                    }.orEmpty()
+                    if (profile == VoiceProfile.NAM_TRAM) {
+                        val maleVoice = viVoices.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            n.contains("male") || n.contains("nam") || n.contains("vid") || n.contains("vic") || n.contains("gft-m")
+                        } ?: viVoices.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            !n.contains("female") && !n.contains("nu") && !n.contains("gft") && v != engine.defaultVoice
+                        }
+                        if (maleVoice != null) {
+                            engine.voice = maleVoice
+                            engine.setPitch(1.0f)
+                            engine.setSpeechRate(profile.rate)
+                        } else {
+                            engine.defaultVoice?.let { engine.voice = it }
+                            engine.setPitch(0.95f)
+                            engine.setSpeechRate(profile.rate)
+                        }
+                    } else {
+                        val femaleVoice = viVoices.firstOrNull { v ->
+                            val n = v.name.lowercase()
+                            n.contains("female") || n.contains("nu") || n.contains("gft")
+                        } ?: engine.defaultVoice
+                        if (femaleVoice != null) engine.voice = femaleVoice
+                        engine.setPitch(profile.pitch)
+                        engine.setSpeechRate(profile.rate)
+                    }
+                }
+            }
+
+            fun forwardLookTarget(lat: Double, lon: Double, bearingDeg: Double, zoom: Double, is3d: Boolean): LatLng {
+                val baseMeters = if (is3d) 145.0 else 110.0
+                val distMeters = (baseMeters * Math.pow(2.0, 17.0 - zoom)).coerceIn(25.0, 2200.0)
+                val rad = Math.toRadians(bearingDeg)
+                val dLat = (distMeters * Math.cos(rad)) / 111320.0
+                val dLon = (distMeters * Math.sin(rad)) / (111320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.2))
+                return LatLng(lat + dLat, lon + dLon)
+            }
+
             fun speakIfAllowed(text: String, isAlert: Boolean, utteranceId: String) {
                 val allowed = when (audioMode) {
                     AudioMode.ALL -> true
@@ -321,7 +367,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 mapZoomLevel = targetZ
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
-                        CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(targetZ).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
+                        CameraPosition.Builder().target(forwardLookTarget(carLat, carLon, carBearing, targetZ, settings.is3dPerspective)).bearing(carBearing).zoom(targetZ).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
                     )
                 )
             }
@@ -487,10 +533,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             LaunchedEffect(voiceProfile) {
-                runCatching {
-                    tts?.setPitch(voiceProfile.pitch)
-                    tts?.setSpeechRate(voiceProfile.rate)
-                }
+                applyVoiceProfile(voiceProfile)
             }
 
             fun refreshOfflineRegions() {
@@ -536,7 +579,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 refreshOfflineRegions()
                 checkUpdate(silent = true)
                 val osmPoints = RoutingClient.fetchOverpassSafetyPoints(defaultLat, defaultLon)
-                if (osmPoints.isNotEmpty()) safetyPoints = (baseSafetyPoints + osmPoints).distinctBy { it.id }
+                if (osmPoints.isNotEmpty()) safetyPoints = (baseSafetyPoints + learnedPoints + osmPoints).distinctBy { it.id }
             }
 
             LaunchedEffect(activeRoute) {
@@ -728,7 +771,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(
                             CameraPosition.Builder()
-                                .target(LatLng(lat, lon))
+                                .target(forwardLookTarget(lat, lon, bearing, mapZoomLevel, settings.is3dPerspective))
                                 .bearing(bearing)
                                 .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
                                 .zoom(mapZoomLevel)
@@ -1000,7 +1043,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
-                    PropertyFactory.circleRadius(28f),
+                    PropertyFactory.circleRadius(38f),
                     PropertyFactory.circleColor("#38BDF8"),
                     PropertyFactory.circleOpacity(0.22f)
                 ))
@@ -1011,7 +1054,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconRotationAlignment("map"),
                     PropertyFactory.iconPitchAlignment("map"),
                     PropertyFactory.iconRotate(carBearing.toFloat()),
-                    PropertyFactory.iconSize(1.55f)
+                    PropertyFactory.iconSize(2.15f)
                 ))
             }
 
@@ -1136,7 +1179,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         voiceProfile = voiceProfile,
                         searchResults = searchResults,
                         recentSearches = recentSearches,
-                        isSearching = isSearching
+                        isSearching = isSearching,
+                        learnedCount = learnedPoints.size
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -1266,15 +1310,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             AudioMode.MUTE -> AudioMode.ALL
                         }
                     },
-                        onSelectVoiceProfile = { voiceProfile = it },
+                        onSelectVoiceProfile = {
+                        voiceProfile = it
+                        applyVoiceProfile(it)
+                        SettingsStore.save(this@MainActivity, settings, it)
+                    },
                         onTestVoice = {
+                        applyVoiceProfile(voiceProfile)
                         runCatching {
-                            tts?.setPitch(voiceProfile.pitch)
-                            tts?.setSpeechRate(voiceProfile.rate)
                             tts?.speak("Xin chào, tôi là trợ lý dẫn đường Lái Xe Việt", TextToSpeech.QUEUE_FLUSH, null, "test")
                         }
                     },
-                        onUpdateSettings = { settings = it },
+                        onUpdateSettings = { newSettings ->
+                        val routeOptChanged = newSettings.avoidTolls != settings.avoidTolls || newSettings.avoidMotorways != settings.avoidMotorways
+                        settings = newSettings
+                        SettingsStore.save(this@MainActivity, newSettings, voiceProfile)
+                        if (routeOptChanged && activeRoute != null) {
+                            scope.launch {
+                                val updated = RoutingClient.fetchRoadRoutes(
+                                    smoothLat, smoothLon,
+                                    activeRoute.destLat, activeRoute.destLon,
+                                    activeRoute.destinationName,
+                                    newSettings.avoidTolls, newSettings.avoidMotorways
+                                )
+                                if (updated.isNotEmpty()) {
+                                    routes = updated
+                                    selectedRouteIndex = 0
+                                }
+                            }
+                        }
+                    },
                         onCheckForUpdate = { checkUpdate(silent = false) },
                         onReportIncident = { type, emoji ->
                         val inc = CommunityIncident(
@@ -1351,6 +1416,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 isDownloadingUpdate = false
                             }
                         }
+                    },
+                        onSaveSettings = {
+                        SettingsStore.save(this@MainActivity, settings, voiceProfile)
+                        aiReplyBanner = "✅ Đã lưu toàn bộ cài đặt ứng dụng."
+                    },
+                        onLearnSafetyPoint = { title, category, speedLimitKmh ->
+                        val learned = LearnedSafetyStore.learnPoint(
+                            this@MainActivity,
+                            title = title,
+                            lat = smoothLat,
+                            lon = smoothLon,
+                            bearing = carBearing,
+                            speedLimitKmh = speedLimitKmh,
+                            category = category
+                        )
+                        learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                        safetyPoints = (safetyPoints + learned).distinctBy { it.id }
+                        aiReplyBanner = "🧠 AI đã tự học: $title (${speedLimitKmh} km/h)"
+                        speakIfAllowed("AI đã học $title tại vị trí này", false, "ai_learn")
+                    },
+                        onClearLearnedPoints = {
+                        LearnedSafetyStore.clearAll(this@MainActivity)
+                        val oldIds = learnedPoints.map { it.id }.toSet()
+                        learnedPoints = emptyList()
+                        safetyPoints = safetyPoints.filterNot { it.id in oldIds }
+                        aiReplyBanner = "🗑️ Đã xóa dữ liệu biển báo AI đã học."
                     }
                     )
                 )
