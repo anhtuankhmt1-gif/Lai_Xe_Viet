@@ -384,7 +384,7 @@ private fun CockpitTopHud(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (activeRoute != null) {
+        if (state.isNavigating && activeRoute != null) {
             val tl = state.turnText.lowercase()
             val turnArrow = when {
                 "quay đầu" in tl -> "↺"
@@ -832,7 +832,7 @@ private fun CockpitBottomArea(
             }
         }
 
-        if (activeRoute != null) {
+        if (state.isNavigating && activeRoute != null) {
             val km = activeRoute.totalDistanceMeters / 1000.0
             val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
             Row(
@@ -1628,6 +1628,12 @@ private fun SettingsNavTabContent(
             }
         }
     }
+
+    OptionChipRow(
+        title = "Kích thước icon xe:",
+        options = VehicleIconSize.entries.map { it to it.label },
+        selected = settings.vehicleIconSize
+    ) { cb.onUpdateSettings(settings.copy(vehicleIconSize = it)) }
 
     OptionChipRow(
         title = "Đọc ngã rẽ tiếp theo:",

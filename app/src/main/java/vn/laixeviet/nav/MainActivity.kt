@@ -873,9 +873,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, mapRef) {
+            LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, settings.vehicleIconSize, mapRef) {
                 mapRef?.getStyle { style ->
                     style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
+                    style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                        PropertyFactory.iconSize(settings.vehicleIconSize.scale)
+                    )
                 }
             }
 
@@ -1054,7 +1057,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconRotationAlignment("map"),
                     PropertyFactory.iconPitchAlignment("map"),
                     PropertyFactory.iconRotate(carBearing.toFloat()),
-                    PropertyFactory.iconSize(2.15f)
+                    PropertyFactory.iconSize(settings.vehicleIconSize.scale)
                 ))
             }
 
@@ -1223,6 +1226,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                         onRouteToPin = {
                         pinnedLocation?.let { pin ->
+                            pinnedLocation = null
                             scope.launch {
                                 val fetched = RoutingClient.fetchRoadRoutes(
                                     carLat, carLon, pin.first, pin.second, "Điểm đã ghim",
@@ -1251,7 +1255,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
                             }
                         },
-                        onStopNavigationMode = { isNavigating = false },
+                        onStopNavigationMode = { isNavigating = false; routes = emptyList(); isSimulating = false; speedKmh = 0 },
                         onStartVoiceCommand = { startVoiceRecognition() },
                         onSubmitAiCommand = { cmdText -> handleAiCommandText(cmdText) },
                         onDismissAiBanner = { aiReplyBanner = null },
@@ -1262,14 +1266,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         onChangeSimSpeed = { simSpeedKmh = it },
                         onToggleHud = { isHudMode = !isHudMode },
                         onToggleFollowGps = {
-                        isFollowGps = !isFollowGps
-                        if (isFollowGps) {
-                            mapRef?.animateCamera(
-                                CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).zoom(mapZoomLevel).tilt(if (settings.is3dPerspective) 55.0 else 0.0).build()
-                                )
-                            )
-                        }
+                        isFollowGps = true
+                        manualZoomUntilMs = 0L
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh).coerceAtLeast(17.5)
+                        mapZoomLevel = targetZ
+                        syncCarAndCamera(smoothLat, smoothLon, carBearing, true)
                     },
                         onResetNorth = {
                         carBearing = 0.0

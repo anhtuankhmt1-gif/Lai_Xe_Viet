@@ -24,7 +24,7 @@ object LearnedSafetyStore {
                         title = o.getString("title"),
                         lat = o.getDouble("lat"),
                         lon = o.getDouble("lon"),
-                        bearing = o.optDouble("bearing", 0.0),
+                        bearingDeg = o.optDouble("bearing", 0.0),
                         speedLimitKmh = o.optInt("speedLimitKmh", 50),
                         category = cat
                     )
@@ -52,7 +52,7 @@ object LearnedSafetyStore {
             title = title,
             lat = lat,
             lon = lon,
-            bearing = bearing,
+            bearingDeg = bearing,
             speedLimitKmh = speedLimitKmh,
             category = category
         )
@@ -81,7 +81,7 @@ object LearnedSafetyStore {
                     put("title", p.title)
                     put("lat", p.lat)
                     put("lon", p.lon)
-                    put("bearing", p.bearing)
+                    put("bearing", p.bearingDeg)
                     put("speedLimitKmh", p.speedLimitKmh)
                     put("category", p.category.name)
                 }

@@ -30,6 +30,13 @@ enum class VehicleIconStyle(val label: String, val emoji: String) {
     NAV_ARROW("Mũi tên", "➤")
 }
 
+enum class VehicleIconSize(val label: String, val scale: Float) {
+    SMALL("Nhỏ", 1.8f),
+    MEDIUM("Vừa", 2.4f),
+    LARGE("Lớn", 3.0f),
+    XLARGE("Rất lớn", 3.6f)
+}
+
 enum class VehicleColor(val label: String, val hexColor: String) {
     YELLOW("Vàng", "#FACC15"),
     BLUE("Xanh", "#2563EB"),
@@ -51,6 +58,7 @@ data class AppSettings(
     val is3dPerspective: Boolean = true,
     val vehicleIconStyle: VehicleIconStyle = VehicleIconStyle.CAR_BLUE,
     val vehicleColor: VehicleColor = VehicleColor.YELLOW,
+    val vehicleIconSize: VehicleIconSize = VehicleIconSize.LARGE,
     val offlineModeEnabled: Boolean = false,
     val autoCacheRouteTiles: Boolean = true,
     // Cài đặt cảnh báo
@@ -93,6 +101,7 @@ object SettingsStore {
             is3dPerspective = p.getBoolean("is3dPerspective", def.is3dPerspective),
             vehicleIconStyle = enumValueOrDefault(p.getString("vehicleIconStyle", null), def.vehicleIconStyle),
             vehicleColor = enumValueOrDefault(p.getString("vehicleColor", null), def.vehicleColor),
+            vehicleIconSize = enumValueOrDefault(p.getString("vehicleIconSize", null), def.vehicleIconSize),
             offlineModeEnabled = p.getBoolean("offlineModeEnabled", def.offlineModeEnabled),
             autoCacheRouteTiles = p.getBoolean("autoCacheRouteTiles", def.autoCacheRouteTiles),
             dingOnAlert = p.getBoolean("dingOnAlert", def.dingOnAlert),
@@ -129,6 +138,7 @@ object SettingsStore {
             putBoolean("is3dPerspective", settings.is3dPerspective)
             putString("vehicleIconStyle", settings.vehicleIconStyle.name)
             putString("vehicleColor", settings.vehicleColor.name)
+            putString("vehicleIconSize", settings.vehicleIconSize.name)
             putBoolean("offlineModeEnabled", settings.offlineModeEnabled)
             putBoolean("autoCacheRouteTiles", settings.autoCacheRouteTiles)
             putBoolean("dingOnAlert", settings.dingOnAlert)
