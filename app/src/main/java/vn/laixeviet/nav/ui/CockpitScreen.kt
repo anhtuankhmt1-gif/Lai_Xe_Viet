@@ -395,6 +395,423 @@ private fun CockpitTopHud(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (state.isNavigating && activeRoute != null) {
+            val tl = state.turnText.lowercase()
+            val turnArrow = when {
+                "quay đầu" in tl -> "↺"
+                "vòng xuyến" in tl || "bùng binh" in tl -> "⟳"
+                "chếch trái" in tl || "nhẹ sang trái" in tl -> "↖"
+                "chếch phải" in tl || "nhẹ sang phải" in tl -> "↗"
+                "trái" in tl -> "↰"
+                "phải" in tl -> "↱"
+                "đến" in tl || "đích" in tl -> "🏁"
+                else -> "↑"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xF0065F46), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(Color(0xFF047857), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF34D399), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(turnArrow, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
+                }
+                val km = activeRoute.totalDistanceMeters / 1000.0
+                val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(state.nextStepDistText, color = Color(0xFFA7F3D0), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        state.turnText,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        String.format("🏁 %s · %.1f km · %d phút", activeRoute.destinationName, km, mins),
+                        color = Color(0xFFECFDF5),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (state.currentLanes.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .background(Color(0xEE0F172A), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFF10B981), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Làn đường:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                state.currentLanes.forEach { lane ->
+                    val ind = lane.indications.firstOrNull() ?: "straight"
+                    val arrow = when {
+                        ind.contains("uturn") -> "↺"
+                        ind.contains("slight left") -> "↖"
+                        ind.contains("left") -> "↰"
+                        ind.contains("slight right") -> "↗"
+                        ind.contains("right") -> "↱"
+                        else -> "↑"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                if (lane.valid) Color(0xFF059669) else Color(0xFF1E293B),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            arrow,
+                            color = if (lane.valid) Color.White else Color(0xFF64748B),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .background(if (isOver) Color(0xF0B91C1C) else Color(0xF00F172A), RoundedCornerShape(16.dp))
+                            .border(2.dp, if (isOver) Color(0xFFFCA5A5) else Color(0xFF334155), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("${state.speedKmh}", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                        Text("KM/H", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .background(Color.White, CircleShape)
+                            .border(5.dp, Color(0xFFDC2626), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${state.speedLimitKmh}", color = Color(0xFF0F172A), fontSize = 20.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                // Cảnh báo giao thông gọn bằng icon (camera, biển báo, trạm thu phí, sự cố, giờ cao điểm)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (nearestAlert != null) {
+                        val iconEmoji = when (nearestAlert.point.category) {
+                            SafetyCategory.CAMERA_PHAT_NGUOI -> "📷"
+                            SafetyCategory.CAMERA_TOC_DO -> "🎯"
+                            SafetyCategory.CAMERA_DEN_DO -> "🚦"
+                            SafetyCategory.CAMERA_GIAO_THONG -> "📹"
+                            SafetyCategory.BIEN_BAO -> "🚸"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .background(Color(0xF0DC2626), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(iconEmoji, fontSize = 15.sp)
+                            Text("${nearestAlert.distanceMeters}m", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    state.nearestToll?.let { (_, dist) ->
+                        Row(
+                            modifier = Modifier
+                                .background(Color(0xF00369A1), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("🚧", fontSize = 14.sp)
+                            Text("${dist}m", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    state.nearbyIncident?.let { (inc, dist) ->
+                        Row(
+                            modifier = Modifier
+                                .background(Color(0xF0D97706), RoundedCornerShape(12.dp))
+                                .clickable { cb.onConfirmIncident(inc.id) }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(inc.emoji, fontSize = 14.sp)
+                            Text("${dist}m", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (state.isPeakHourActive) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xF09A3412), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text("⏰", fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+
+            // Cụm nút bên phải thu gọn: 1 nút Bản đồ (2D/3D + Giao thông + Vệ tinh) & Âm thanh
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(Color(0xF00F172A), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(12.dp))
+                        .clickable { onOpenMapPicker() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("🗺️", fontSize = 16.sp)
+                    Text(
+                        if (state.settings.is3dPerspective) "3D" else "2D",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xF00F172A), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                        .clickable { cb.onCycleAudioMode() }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    val audioIcon = when (state.audioMode) {
+                        AudioMode.ALL -> "🔊"
+                        AudioMode.ALERTS_ONLY -> "🔔"
+                        AudioMode.MUTE -> "🔇"
+                    }
+                    Text(audioIcon, fontSize = 16.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CockpitRightControls(
+    carBearing: Double,
+    isFollowGps: Boolean,
+    isNorthUp: Boolean,
+    isSimulating: Boolean,
+    simSpeedKmh: Int,
+    cb: CockpitCallbacks,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(Color(0xCC0F172A), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
+            .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomIn() },
+            contentAlignment = Alignment.Center
+        ) { Text("+", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+        Box(
+            modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomOut() },
+            contentAlignment = Alignment.Center
+        ) { Text("−", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .background(if (isNorthUp) Color(0xFF0284C7) else Color(0xFF1E293B), CircleShape)
+                .border(1.dp, if (isNorthUp) Color(0xFF38BDF8) else Color.Transparent, CircleShape)
+                .clickable { cb.onResetNorth() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "🧭",
+                fontSize = 16.sp,
+                modifier = Modifier.graphicsLayer { rotationZ = if (isNorthUp) 0f else -carBearing.toFloat() }
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .background(if (isFollowGps) Color(0xFF2563EB) else Color(0xFF1E293B), CircleShape)
+                .clickable { cb.onToggleFollowGps() },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(20.dp)) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val r = size.minDimension * 0.32f
+                val stroke = Stroke(width = 2.dp.toPx())
+                drawCircle(color = Color.White, radius = r, center = c, style = stroke)
+                drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = c)
+                val len = size.minDimension * 0.16f
+                drawLine(Color.White, Offset(c.x, c.y - r - len), Offset(c.x, c.y - r + 1f), strokeWidth = 2.dp.toPx())
+                drawLine(Color.White, Offset(c.x, c.y + r - 1f), Offset(c.x, c.y + r + len), strokeWidth = 2.dp.toPx())
+                drawLine(Color.White, Offset(c.x - r - len, c.y), Offset(c.x - r + 1f, c.y), strokeWidth = 2.dp.toPx())
+                drawLine(Color.White, Offset(c.x + r - 1f, c.y), Offset(c.x + r + len, c.y), strokeWidth = 2.dp.toPx())
+            }
+        }
+        if (isSimulating) {
+            HorizontalDivider(modifier = Modifier.width(26.dp), color = Color(0xFF334155))
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(Color(0xFF0284C7), CircleShape)
+                    .clickable {
+                        val nextSpd = when {
+                            simSpeedKmh < 50 -> 60
+                            simSpeedKmh < 80 -> 80
+                            simSpeedKmh < 100 -> 100
+                            else -> 40
+                        }
+                        cb.onChangeSimSpeed(nextSpd)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("$simSpeedKmh", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(Color(0xFFDC2626), CircleShape)
+                    .clickable { cb.onToggleSimulating() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("⏹", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CockpitBottomArea(
+    state: CockpitUiState,
+    cb: CockpitCallbacks,
+    activeRoute: NavRoute?,
+    onOpenSettingsSheet: () -> Unit,
+    onOpenRouteDetails: () -> Unit,
+    onOpenReportSheet: () -> Unit,
+    onClearModalsForPinRoute: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (!state.aiReplyBanner.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xF21E1B4B), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFF818CF8), RoundedCornerShape(12.dp))
+                    .clickable { cb.onDismissAiBanner() }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("🤖 ${state.aiReplyBanner}", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text("✕", color = Color(0xFFA5B4FC), fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+
+        // Hàng nút chức năng gọn (Cài đặt, HUD, Báo cáo) nằm phía trên thẻ điểm đến
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(if (state.latestRelease?.hasUpdate == true) Color(0xFF0369A1) else Color(0xF00F172A), RoundedCornerShape(14.dp))
+                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
+                    .clickable { onOpenSettingsSheet() }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) { Text(if (state.latestRelease?.hasUpdate == true) "⚙️•" else "☰", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xF00F172A), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
+                        .clickable { cb.onToggleHud() }
+                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                ) { Text("HUD", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xF0B45309), RoundedCornerShape(14.dp))
+                        .clickable { onOpenReportSheet() }
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) { Text("⚠️", fontSize = 14.sp) }
+            }
+        }
+
+        // Vị trí điểm đến / ghim đặt ở DƯỚI CÙNG
+        state.pinnedLocation?.let { pin ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xF21E293B), RoundedCornerShape(14.dp))
+                    .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("📌 Điểm đã ghim", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(String.format("%.4f, %.4f", pin.first, pin.second), color = Color.White, fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = cb.onClearPin,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF475569)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) { Text("Xóa", color = Color.White, fontSize = 11.sp) }
+                    Button(
+                        onClick = {
+                            onClearModalsForPinRoute()
+                            cb.onRouteToPin()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) { Text("Dẫn đường", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+
         if (activeRoute != null) {
             if (state.routes.size > 1) {
                 Row(
