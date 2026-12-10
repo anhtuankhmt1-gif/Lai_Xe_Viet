@@ -182,6 +182,8 @@ data class LiveTrafficCamera(
     val streamUrl: String
 )
 
+private data class SignOption(val kind: VietnamSignKind, val label: String, val learnTitle: String, val cat: SafetyCategory, val spd: Int)
+
 private val curatedLiveCameras = listOf(
     LiveTrafficCamera("cam_pr", "Ngã 5 Phủ Hà – Phan Rang", "Khánh Hòa", 11.5685, 108.9912, "🟢 Thông thoáng", "https://www.windy.com/webcams"),
     LiveTrafficCamera("cam_nt", "Cửa ngõ Nha Trang – Mã Vòng", "Khánh Hòa", 12.2485, 109.1815, "🟡 Đông nhẹ", "https://www.windy.com/webcams"),
@@ -676,7 +678,7 @@ private fun CockpitTopHud(
                             VietnamTrafficSignIcon(kind = sKind, valueText = sVal, size = 30.dp)
                             Column {
                                 Text(
-                                    al.point.title.replace(Regex("^[^\p{L}\p{N}]+"), "").take(18),
+                                    al.point.title.trimStart { !it.isLetterOrDigit() }.take(18),
                                     color = Color.White,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1546,7 +1548,6 @@ private fun IncidentReportSheet(
 
         // Biển báo chuẩn QCVN (Khu dân cư, Cấm vượt, Khoảng cách, Camera)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            data class SignOption(val kind: VietnamSignKind, val label: String, val learnTitle: String, val cat: SafetyCategory, val spd: Int)
             val options = listOf(
                 if (isStartSign) SignOption(VietnamSignKind.RESIDENTIAL_START, "Vào KDC", "🏘️ Bắt đầu khu dân cư (AI học)", SafetyCategory.BIEN_BAO, 50)
                 else SignOption(VietnamSignKind.RESIDENTIAL_END, "Hết KDC", "🛣️ Hết khu dân cư (AI học)", SafetyCategory.BIEN_BAO, 80),
