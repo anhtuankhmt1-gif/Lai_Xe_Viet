@@ -260,6 +260,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var speedKmh by remember { mutableIntStateOf(0) }
             var speedLimit by remember { mutableIntStateOf(50) }
             var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+            var bottomBarTopYPx by remember { mutableFloatStateOf(0f) }
+            var lookAheadMeters by remember { mutableDoubleStateOf(180.0) }
             var liveRoadInfo by remember { mutableStateOf<RoadSpeedInfo?>(null) }
             var activeSignOverrideLimit by remember { mutableStateOf<Int?>(null) }
             val initialSaved = remember { SettingsStore.load(this@MainActivity) }
@@ -275,7 +277,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var simSpeedKmh by remember { mutableIntStateOf(58) }
             var simIndex by remember { mutableIntStateOf(0) }
             var isFollowGps by remember { mutableStateOf(true) }
-            var isNorthUp by remember { mutableStateOf(false) }
+            var isNorthUp by remember { mutableStateOf(true) }
+            var isRouteOverview by remember { mutableStateOf(false) }
             var hasLocationPerm by remember {
                 mutableStateOf(
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -413,20 +416,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return LatLng(lat + dLat, lon + dLon)
             }
 
+            fun offsetTargetMeters(lat: Double, lon: Double, bearingDeg: Double, distMeters: Double): LatLng {
+                val rad = Math.toRadians(bearingDeg)
+                val dLat = (distMeters * Math.cos(rad)) / 111320.0
+                val dLon = (distMeters * Math.sin(rad)) / (111320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.2))
+                return LatLng(lat + dLat, lon + dLon)
+            }
+
             fun buildCarCameraPosition(lat: Double, lon: Double, bearingDeg: Double, zoom: Double, tiltDeg: Double): CameraPosition {
-                val mvH = (mapViewRef?.height ?: 0).toDouble()
-                val density = resources.displayMetrics.density.toDouble()
-                val bottomPx = if (bottomBarHeightPx > 0) bottomBarHeightPx.toDouble() else 120.0 * density
-                val topPad = if (mvH > bottomPx * 2.2) (mvH - 2.0 * bottomPx - 6.0 * density).coerceIn(0.0, mvH * 0.78) else 0.0
-                val builder = CameraPosition.Builder()
+                val target = offsetTargetMeters(lat, lon, bearingDeg, lookAheadMeters)
+                return CameraPosition.Builder()
+                    .target(target)
                     .bearing(bearingDeg)
                     .zoom(zoom)
                     .tilt(tiltDeg)
-                return if (topPad > 20.0) {
-                    builder.target(LatLng(lat, lon)).padding(0.0, topPad, 0.0, 0.0).build()
-                } else {
-                    builder.target(forwardLookTarget(lat, lon, bearingDeg, zoom, tiltDeg > 1.0)).build()
-                }
+                    .build()
             }
 
             fun speakIfAllowed(text: String, isAlert: Boolean, utteranceId: String) {
@@ -445,11 +449,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun enterNavigationState() {
                 isNavigating = true
                 isFollowGps = true
-                isNorthUp = false
+                isRouteOverview = false
                 manualZoomUntilMs = 0L
                 val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                 mapZoomLevel = targetZ
-                val camBearing = carBearing
+                val camBearing = if (isNorthUp) 0.0 else carBearing
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         buildCarCameraPosition(
@@ -1044,12 +1048,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     )
                     val lockPerp = follow && !isNorthUp
                     st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                        PropertyFactory.iconAnchor(if (lockPerp) "bottom" else "center"),
                         PropertyFactory.iconRotationAlignment(if (lockPerp) "viewport" else "map"),
                         PropertyFactory.iconRotate(if (lockPerp) 0f else bearing.toFloat())
                     )
                 }
                 if (follow) {
                     val camBearing = if (isNorthUp) 0.0 else bearing
+                    val mvH = (mapViewRef?.height ?: 0).toFloat()
+                    if (mvH > 0f) {
+                        val density = resources.displayMetrics.density
+                        val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 135f * density)
+                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 30f else 6f) * density
+                        val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
+                        if (curScreen != null) {
+                            val errY = desiredCarY - curScreen.y
+                            if (kotlin.math.abs(errY) > 3f) {
+                                val step = errY * 0.28 * Math.pow(2.0, 16.0 - mapZoomLevel)
+                                lookAheadMeters = (lookAheadMeters + step).coerceIn(15.0, 4500.0)
+                            }
+                        }
+                    }
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(
                             buildCarCameraPosition(
@@ -1471,7 +1490,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         recentSearches = recentSearches,
                         isSearching = isSearching,
                         learnedCount = learnedPoints.size,
-                        isNorthUp = isNorthUp
+                        isNorthUp = isNorthUp,
+                        isRouteOverview = isRouteOverview
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -1585,8 +1605,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         },
                         onToggleHud = { isHudMode = !isHudMode },
                         onToggleFollowGps = {
+                        isRouteOverview = false
                         isFollowGps = true
-                        isNorthUp = false
                         manualZoomUntilMs = 0L
                         val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                         mapZoomLevel = targetZ
@@ -1788,7 +1808,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         safetyPoints = safetyPoints.filterNot { it.id in oldIds }
                         aiReplyBanner = "🗑️ Đã xóa dữ liệu biển báo AI đã học."
                     },
-                        onBottomBarHeightPx = { h -> if (h > 0) bottomBarHeightPx = h }
+                        onBottomBarHeightPx = { h -> if (h > 0) bottomBarHeightPx = h },
+                        onBottomBarTopY = { y -> if (y > 200f) bottomBarTopYPx = y },
+                        onToggleRouteOverview = {
+                        val r = activeRoute
+                        if (!isRouteOverview && r != null && r.coordinates.size >= 2) {
+                            isRouteOverview = true
+                            isFollowGps = false
+                            val boundsBuilder = LatLngBounds.Builder()
+                            r.coordinates.forEach { (la, lo) -> boundsBuilder.include(LatLng(la, lo)) }
+                            boundsBuilder.include(LatLng(carLat, carLon))
+                            mapRef?.animateCamera(
+                                CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), 90, 320, 90, 360),
+                                450
+                            )
+                        } else {
+                            isRouteOverview = false
+                            isFollowGps = true
+                            manualZoomUntilMs = 0L
+                            syncCarAndCamera(carLat, carLon, carBearing, true)
+                        }
+                    }
                     )
                 )
             }

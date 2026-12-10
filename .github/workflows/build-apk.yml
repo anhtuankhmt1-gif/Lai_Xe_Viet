@@ -38,8 +38,8 @@ jobs:
       - name: Publish GitHub Release for OTA Update
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.10.${{ github.run_number }}
-          name: Lái Xe Việt v2.10.${{ github.run_number }}
+          tag_name: v2.11.${{ github.run_number }}
+          name: Lái Xe Việt v2.11.${{ github.run_number }}
           body: |
             Cập nhật tự động từ GitHub (Build #${{ github.run_number }}):
             - Tốc độ thực theo Thông tư 38/2024/TT-BGTVT & cự ly an toàn 35m–100m

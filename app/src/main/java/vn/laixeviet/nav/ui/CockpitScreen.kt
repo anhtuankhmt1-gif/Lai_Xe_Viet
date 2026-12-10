@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -127,6 +128,8 @@ data class CockpitUiState(
     val isSearching: Boolean,
     val learnedCount: Int = 0,
     val isNorthUp: Boolean = false
+,
+    val isRouteOverview: Boolean = false
 )
 
 class CockpitCallbacks(
@@ -169,7 +172,9 @@ class CockpitCallbacks(
     val onSaveSettings: () -> Unit,
     val onLearnSafetyPoint: (String, SafetyCategory, Int) -> Unit,
     val onClearLearnedPoints: () -> Unit,
-    val onBottomBarHeightPx: (Int) -> Unit = {}
+    val onBottomBarHeightPx: (Int) -> Unit = {},
+    val onBottomBarTopY: (Float) -> Unit = {},
+    val onToggleRouteOverview: () -> Unit = {}
 )
 
 data class LiveTrafficCamera(
@@ -272,6 +277,8 @@ fun CockpitOverlay(
                 isNorthUp = state.isNorthUp,
                 isSimulating = state.isSimulating,
                 simSpeedKmh = state.simSpeedKmh,
+                hasActiveRoute = activeRoute != null,
+                isRouteOverview = state.isRouteOverview,
                 cb = cb,
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
@@ -457,7 +464,7 @@ private fun CockpitTopHud(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .onGloballyPositioned { cb.onBottomBarHeightPx(it.size.height) },
+            .onGloballyPositioned { coords -> cb.onBottomBarHeightPx(coords.size.height); val y = coords.positionInRoot().y; if (y > 0f) cb.onBottomBarTopY(y) },
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (state.isNavigating && activeRoute != null) {
@@ -545,6 +552,54 @@ private fun CockpitTopHud(
                         color = Color(0xFF6EE7B7),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xEE0F172A), RoundedCornerShape(14.dp))
+                    .border(1.dp, Color(0xFF10B981), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "🛣️ ${state.currentRoadName}",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val infoLine = if (activeRoute != null) {
+                        val km = activeRoute.totalDistanceMeters / 1000.0
+                        val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
+                        String.format("🏁 %s · %.1f km · %s", activeRoute.destinationName, km, formatDurationVi(mins))
+                    } else {
+                        state.nextStepDistText
+                    }
+                    Text(
+                        infoLine,
+                        color = Color(0xFF6EE7B7),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .background(if (state.isNorthUp) Color(0xFF0284C7) else Color(0xFF065F46), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (state.isNorthUp) "🧭 Hướng Bắc" else "🧭 Theo xe",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -792,6 +847,8 @@ private fun CockpitRightControls(
     isNorthUp: Boolean,
     isSimulating: Boolean,
     simSpeedKmh: Int,
+    hasActiveRoute: Boolean,
+    isRouteOverview: Boolean,
     cb: CockpitCallbacks,
     modifier: Modifier = Modifier
 ) {
@@ -895,6 +952,18 @@ private fun CockpitRightControls(
                 drawLine(Color.White, Offset(c.x, c.y + r - 1f), Offset(c.x, c.y + r + len), strokeWidth = 2.dp.toPx())
                 drawLine(Color.White, Offset(c.x - r - len, c.y), Offset(c.x - r + 1f, c.y), strokeWidth = 2.dp.toPx())
                 drawLine(Color.White, Offset(c.x + r - 1f, c.y), Offset(c.x + r + len, c.y), strokeWidth = 2.dp.toPx())
+            }
+        }
+        if (hasActiveRoute) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(if (isRouteOverview) Color(0xFF059669) else Color(0xFF1E293B), CircleShape)
+                    .border(1.dp, if (isRouteOverview) Color(0xFF6EE7B7) else Color.Transparent, CircleShape)
+                    .clickable { cb.onToggleRouteOverview() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(if (isRouteOverview) "📍" else "🗺️", fontSize = 15.sp)
             }
         }
         if (isSimulating) {

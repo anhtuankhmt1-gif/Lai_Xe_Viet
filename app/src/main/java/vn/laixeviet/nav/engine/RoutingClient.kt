@@ -416,6 +416,55 @@ object RoutingClient {
         return out
     }
 
+    private fun rankAndLabelRoutes(
+        routes: List<NavRoute>,
+        avoidTolls: Boolean,
+        avoidMotorways: Boolean
+    ): List<NavRoute> {
+        if (routes.isEmpty()) return routes
+        val cal = java.util.Calendar.getInstance()
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val min = cal.get(java.util.Calendar.MINUTE)
+        val totalMin = hour * 60 + min
+        val isPeak = totalMin in (7 * 60)..(9 * 60) || totalMin in (16 * 60 + 30)..(19 * 60)
+
+        val scored = routes.map { r ->
+            val summaryLow = r.summaryRoads.lowercase()
+            val hasHighway = "cao tốc" in summaryLow || "ct." in summaryLow || "đct" in summaryLow
+            val hasNational = "quốc lộ" in summaryLow || "ql" in summaryLow || "đại lộ" in summaryLow
+            val tollHits = nationwideTolls.count { toll ->
+                minDistanceToRouteSegmentsMeters(toll.lat, toll.lon, r.coordinates) <= 120.0
+            }
+            val camHits = VietnamSafetyCatalog.nationwidePoints.count { pt ->
+                pt.category != SafetyCategory.BIEN_BAO &&
+                    minDistanceToRouteSegmentsMeters(pt.lat, pt.lon, r.coordinates) <= 90.0
+            }
+            val turnPenalty = r.steps.size * (if (isPeak) 18.0 else 10.0)
+            val tollPenalty = if (avoidTolls) tollHits * 900.0 else tollHits * 60.0
+            val highwayBonus = when {
+                avoidMotorways && hasHighway -> 1200.0
+                hasHighway -> -120.0
+                hasNational -> -60.0
+                else -> 0.0
+            }
+            val score = r.totalDurationSec + turnPenalty + tollPenalty + highwayBonus
+            Triple(r, score, Triple(tollHits, camHits, hasHighway || hasNational))
+        }.sortedBy { it.second }
+
+        return scored.mapIndexed { idx, (route, _, meta) ->
+            val (tolls, cams, isMajorRoad) = meta
+            val smartLabel = when {
+                idx == 0 && isMajorRoad && tolls == 0 -> "⚡ Tối ưu thực tế (Đường lớn · Không phí)"
+                idx == 0 && isPeak -> "⚡ Nhanh nhất (Tránh giao cắt giờ cao điểm)"
+                idx == 0 -> "⚡ Tuyến thông minh nhất (${route.steps.size} điểm rẽ)"
+                tolls == 0 && scored.first().third.first > 0 -> "🆓 Tránh trạm thu phí BOT"
+                cams <= scored.first().third.second && isMajorRoad -> "🛣️ Tuyến Quốc lộ / Ít điểm rẽ"
+                else -> "🔀 Tuyến thay thế $idx (${route.steps.size} điểm rẽ)"
+            }
+            route.copy(routeLabel = smartLabel)
+        }
+    }
+
     private fun queryOsrmUrl(urlStr: String, destName: String, toLat: Double, toLon: Double): List<NavRoute> {
         return runCatching {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -490,7 +539,7 @@ object RoutingClient {
                         }
                     }
                 }
-                return@withContext res
+                return@withContext rankAndLabelRoutes(res, avoidTolls, avoidMotorways)
             }
         }
 
