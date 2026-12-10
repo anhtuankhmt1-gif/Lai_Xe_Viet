@@ -208,6 +208,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var carLat by remember { mutableDoubleStateOf(defaultLat) }
             var carLon by remember { mutableDoubleStateOf(defaultLon) }
             var carBearing by remember { mutableDoubleStateOf(0.0) }
+            var targetGpsLat by remember { mutableDoubleStateOf(defaultLat) }
+            var targetGpsLon by remember { mutableDoubleStateOf(defaultLon) }
+            var targetGpsBearing by remember { mutableDoubleStateOf(0.0) }
+            var manualZoomUntilMs by remember { mutableLongStateOf(0L) }
             var speedKmh by remember { mutableIntStateOf(0) }
             var speedLimit by remember { mutableIntStateOf(50) }
             var settings by remember { mutableStateOf(AppSettings()) }
@@ -603,9 +607,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     override fun onLocationResult(result: LocationResult) {
                         if (isSimulating) return
                         val loc = result.lastLocation ?: return
-                        carLat = loc.latitude
-                        carLon = loc.longitude
-                        if (loc.hasBearing()) carBearing = loc.bearing.toDouble()
+                        val routeForSnap = activeRoute
+                        val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
+                            RoutingClient.snapToRoute(loc.latitude, loc.longitude, routeForSnap.coordinates)
+                        } else {
+                            loc.latitude to loc.longitude
+                        }
+                        targetGpsLat = snappedLat
+                        targetGpsLon = snappedLon
+                        if (loc.hasBearing()) targetGpsBearing = loc.bearing.toDouble()
                         if (loc.hasSpeed()) {
                             val gpsSpeed = (loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh
                             speedKmh = gpsSpeed
@@ -645,13 +655,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                         }
 
-                        if (isFollowGps) {
-                            mapRef?.animateCamera(
-                                CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder().target(LatLng(carLat, carLon)).bearing(carBearing).tilt(if (settings.is3dPerspective) 55.0 else 0.0).zoom(mapZoomLevel).build()
-                                )
-                            )
-                        }
+
                     }
                 }
 
@@ -667,6 +671,43 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 onDispose {
                     runCatching { client?.removeLocationUpdates(callback) }
+                }
+            }
+
+            LaunchedEffect(isSimulating) {
+                if (isSimulating) return@LaunchedEffect
+                while (!isSimulating) {
+                    val dLat = targetGpsLat - carLat
+                    val dLon = targetGpsLon - carLon
+                    if (kotlin.math.abs(dLat) > 1e-7 || kotlin.math.abs(dLon) > 1e-7) {
+                        carLat += dLat * 0.22
+                        carLon += dLon * 0.22
+                    }
+                    var bDiff = (targetGpsBearing - carBearing + 540.0) % 360.0 - 180.0
+                    if (kotlin.math.abs(bDiff) > 0.3) {
+                        carBearing = (carBearing + bDiff * 0.22 + 360.0) % 360.0
+                    }
+                    if (isNavigating && isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
+                        mapZoomLevel += (targetZ - mapZoomLevel) * 0.06
+                    }
+                    if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
+                        mapZoomLevel += (targetZ - mapZoomLevel) * 0.06
+                    }
+                    if (isFollowGps) {
+                        mapRef?.moveCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                CameraPosition.Builder()
+                                    .target(LatLng(carLat, carLon))
+                                    .bearing(carBearing)
+                                    .tilt(if (settings.is3dPerspective) 55.0 else 0.0)
+                                    .zoom(mapZoomLevel)
+                                    .build()
+                            )
+                        )
+                    }
+                    delay(40L)
                 }
             }
 
@@ -747,9 +788,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, smoothLat, smoothLon, mapRef) {
+            LaunchedEffect(smoothLat, smoothLon, mapRef) {
                 mapRef?.getStyle { style ->
-                    style.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(buildFeatureCollection(listOf(smoothLat to smoothLon)))
+                }
+            }
+
+            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, mapRef) {
+                mapRef?.getStyle { style ->
                     style.getSourceAs<GeoJsonSource>("pin-source")?.setGeoJson(
                         if (pinnedLocation != null) buildFeatureCollection(listOf(pinnedLocation!!)) else emptyFeatureCollection()
                     )
@@ -970,6 +1015,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         nearbyIncident = nearbyIncident,
                         isPeakHourActive = isPeakHourActive,
                         isFloatingBubbleActive = isFloatingBubbleActive,
+                        currentRoadName = currentStep?.roadName ?: "Đường bộ Việt Nam",
                         offlineCacheStatus = offlineCacheStatus,
                         downloadedOfflineRegions = downloadedOfflineRegions,
                         offlineDownloadProgress = offlineDownloadProgress,
@@ -1060,6 +1106,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                         onClearPin = { pinnedLocation = null },
                         onStartNavigationMode = { enterNavigationState() },
+                        onPreviewRouteOverview = {
+                            val pts = activeRoute?.coordinates.orEmpty()
+                            val map = mapRef
+                            if (pts.size >= 2 && map != null) {
+                                isFollowGps = false
+                                val b = LatLngBounds.Builder()
+                                pts.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
+                                map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
+                            }
+                        },
                         onStopNavigationMode = { isNavigating = false },
                         onStartVoiceCommand = { startVoiceRecognition() },
                         onSubmitAiCommand = { cmdText -> handleAiCommandText(cmdText) },
@@ -1092,10 +1148,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                     },
                         onZoomIn = {
+                        manualZoomUntilMs = System.currentTimeMillis() + 15000L
                         mapZoomLevel = (mapZoomLevel + 1.5).coerceIn(4.0, 21.0)
                         mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
                     },
                         onZoomOut = {
+                        manualZoomUntilMs = System.currentTimeMillis() + 15000L
                         mapZoomLevel = (mapZoomLevel - 1.5).coerceIn(4.0, 21.0)
                         mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
                     },
@@ -1157,7 +1215,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             startActivity(intent)
                             aiReplyBanner = "Hãy cấp quyền Hiển thị trên ứng dụng khác rồi bấm lại nút 🫧."
                         } else {
-                            startService(Intent(this@MainActivity, FloatingSpeedBubbleService::class.java))
+                            ContextCompat.startForegroundService(this@MainActivity, Intent(this@MainActivity, FloatingSpeedBubbleService::class.java))
                             isFloatingBubbleActive = true
                             aiReplyBanner = "Đã bật bong bóng tốc độ nổi — có thể mở Google Maps song song."
                         }

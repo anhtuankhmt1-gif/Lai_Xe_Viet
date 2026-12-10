@@ -56,6 +56,42 @@ data class TollBooth(
 )
 
 object RoutingClient {
+    fun snapToRoute(
+        lat: Double,
+        lon: Double,
+        coords: List<Pair<Double, Double>>,
+        maxSnapMeters: Double = 28.0
+    ): Pair<Double, Double> {
+        if (coords.size < 2) return lat to lon
+        var bestDist = Double.MAX_VALUE
+        var bestLat = lat
+        var bestLon = lon
+        for (i in 0 until coords.lastIndex) {
+            val (ax, ay) = coords[i]
+            val (bx, by) = coords[i + 1]
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 0.0) (((lat - ax) * dx + (lon - ay) * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+            val px = ax + t * dx
+            val py = ay + t * dy
+            val d = haversineMeters(lat, lon, px, py)
+            if (d < bestDist) {
+                bestDist = d
+                bestLat = px
+                bestLon = py
+            }
+        }
+        return if (bestDist <= maxSnapMeters) bestLat to bestLon else lat to lon
+    }
+
+    fun smartZoomForSpeed(speedKmh: Int): Double = when {
+        speedKmh >= 85 -> 15.0
+        speedKmh >= 55 -> 16.0
+        speedKmh >= 30 -> 16.8
+        else -> 17.4
+    }
+
     fun safeFollowingDistanceMeters(speedKmh: Int): Int = when {
         speedKmh <= 60 -> 35
         speedKmh <= 80 -> 55
