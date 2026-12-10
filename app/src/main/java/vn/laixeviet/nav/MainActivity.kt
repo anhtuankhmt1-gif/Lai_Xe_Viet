@@ -524,6 +524,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val currentStep = remember(smoothLat, smoothLon, activeRoute) {
                 activeRoute?.steps?.minByOrNull { RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
             }
+            val currentRoadName = currentStep?.roadName ?: "Đường bộ Việt Nam"
 
             val currentLanes = currentStep?.lanes.orEmpty()
             val isPeakHourActive = OfflineRouteCache.isPeakHourNow()
@@ -1053,7 +1054,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         nearbyIncident = nearbyIncident,
                         isPeakHourActive = isPeakHourActive,
                         isFloatingBubbleActive = isFloatingBubbleActive,
-                        currentRoadName = currentStep?.roadName ?: "Đường bộ Việt Nam",
+                        currentRoadName = currentRoadName,
                         offlineCacheStatus = offlineCacheStatus,
                         downloadedOfflineRegions = downloadedOfflineRegions,
                         offlineDownloadProgress = offlineDownloadProgress,
