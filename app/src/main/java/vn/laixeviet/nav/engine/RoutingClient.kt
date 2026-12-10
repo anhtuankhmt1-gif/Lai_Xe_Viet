@@ -223,7 +223,7 @@ object RoutingClient {
         val q = query.trim()
         if (q.isBlank()) return@withContext emptyList()
 
-        // Hỗ trợ dán trực tiếp tọa độ lat, lon (như Vietmap Live Map)
+        // Hỗ trợ dán trực tiếp tọa độ lat, lon (như bản đồ số)
         val coordRegex = "^\\s*(-?\\d+(?:\\.\\d+)?)\\s*,\\s*(-?\\d+(?:\\.\\d+)?)\\s*$".toRegex()
         coordRegex.matchEntire(q)?.let { m ->
             val pLat = m.groupValues[1].toDoubleOrNull()

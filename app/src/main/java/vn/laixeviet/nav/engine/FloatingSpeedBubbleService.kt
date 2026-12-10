@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -48,6 +49,7 @@ class FloatingSpeedBubbleService : Service() {
     private var alertView: TextView? = null
     private var fusedClient: FusedLocationProviderClient? = null
     private var locCallback: LocationCallback? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private val handler = Handler(Looper.getMainLooper())
 
     private val ticker = object : Runnable {
@@ -130,6 +132,12 @@ class FloatingSpeedBubbleService : Service() {
     override fun onCreate() {
         super.onCreate()
         runCatching { promoteToForeground() }
+        runCatching {
+            val pm = getSystemService(POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LaiXeViet::BubbleWakeLock")?.apply {
+                acquire(4 * 60 * 60 * 1000L)
+            }
+        }
         FloatingBubbleState.isRunning = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
@@ -183,7 +191,7 @@ class FloatingSpeedBubbleService : Service() {
         speedCol.addView(unitView)
         speedCol.addView(alertView)
 
-        // Biển tròn giới hạn tốc độ viền đỏ (chuẩn Vietmap)
+        // Biển tròn giới hạn tốc độ viền đỏ (chuẩn Lái Xe Việt)
         val limitSize = (38 * d).toInt()
         val limitBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -271,6 +279,7 @@ class FloatingSpeedBubbleService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         FloatingBubbleState.isRunning = false
         handler.removeCallbacks(ticker)
         locCallback?.let { runCatching { fusedClient?.removeLocationUpdates(it) } }

@@ -54,6 +54,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory
@@ -257,6 +258,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var downloadedOfflineRegions by remember { mutableStateOf<List<DownloadedRegionInfo>>(emptyList()) }
             var offlineDownloadProgress by remember { mutableIntStateOf(0) }
             var isFloatingBubbleActive by remember { mutableStateOf(FloatingBubbleState.isRunning) }
+            var autoStartedBubble by remember { mutableStateOf(false) }
             var isSearching by remember { mutableStateOf(false) }
             var appliedStyleMode by remember { mutableStateOf(MapStyleMode.LIGHT_3D) }
             var mapZoomLevel by remember { mutableDoubleStateOf(16.0) }
@@ -445,10 +447,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val observer = LifecycleEventObserver { _, event ->
                     runCatching {
                         when (event) {
-                            Lifecycle.Event.ON_START -> mv?.onStart()
+                            Lifecycle.Event.ON_START -> {
+                                mv?.onStart()
+                                if (autoStartedBubble && FloatingBubbleState.isRunning) {
+                                    stopService(Intent(this@MainActivity, FloatingSpeedBubbleService::class.java))
+                                    isFloatingBubbleActive = false
+                                    autoStartedBubble = false
+                                }
+                            }
                             Lifecycle.Event.ON_RESUME -> mv?.onResume()
                             Lifecycle.Event.ON_PAUSE -> mv?.onPause()
-                            Lifecycle.Event.ON_STOP -> mv?.onStop()
+                            Lifecycle.Event.ON_STOP -> {
+                                mv?.onStop()
+                                if (settings.showFloatingAiBubble && !FloatingBubbleState.isRunning && Settings.canDrawOverlays(this@MainActivity)) {
+                                    ContextCompat.startForegroundService(
+                                        this@MainActivity,
+                                        Intent(this@MainActivity, FloatingSpeedBubbleService::class.java)
+                                    )
+                                    isFloatingBubbleActive = true
+                                    autoStartedBubble = true
+                                }
+                            }
                             Lifecycle.Event.ON_DESTROY -> mv?.onDestroy()
                             else -> Unit
                         }
@@ -457,6 +476,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
+
+            LaunchedEffect(aiReplyBanner) {
+                if (!aiReplyBanner.isNullOrBlank()) {
+                    delay(3000L)
+                    aiReplyBanner = null
                 }
             }
 
@@ -886,6 +912,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun setupMapLayers(style: Style) {
+                for (layer in style.layers) {
+                    if (layer is SymbolLayer) {
+                        layer.setProperties(
+                            PropertyFactory.textField(
+                                Expression.coalesce(
+                                    Expression.get("name:vi"),
+                                    Expression.get("name:latin"),
+                                    Expression.get("name:en"),
+                                    Expression.get("name")
+                                )
+                            )
+                        )
+                    }
+                }
                 style.addSource(GeoJsonSource("alt-route-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("alt-route-layer", "alt-route-source").withProperties(
                     PropertyFactory.lineWidth(6f), PropertyFactory.lineColor("#64748B"), PropertyFactory.lineOpacity(0.6f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
@@ -958,8 +998,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),
                     PropertyFactory.iconRotationAlignment("map"),
+                    PropertyFactory.iconPitchAlignment("map"),
                     PropertyFactory.iconRotate(carBearing.toFloat()),
-                    PropertyFactory.iconSize(0.85f)
+                    PropertyFactory.iconSize(1.25f)
                 ))
             }
 
