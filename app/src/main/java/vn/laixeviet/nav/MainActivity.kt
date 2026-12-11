@@ -10,6 +10,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
@@ -85,6 +86,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var onVoiceResultCallback: ((List<String>) -> Unit)? = null
     private var steeringVoiceTrigger: (() -> Unit)? = null
     private var isVoiceModalActive = false
+    private var ttsReadyNonce by mutableIntStateOf(0)
 
     private val defaultLat = 11.5964
     private val defaultLon = 108.9736
@@ -303,7 +305,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var isPaused by remember { mutableStateOf(false) }
             var wasSimulatingBeforePause by remember { mutableStateOf(false) }
             var isSimulating by remember { mutableStateOf(false) }
-            var simAutoSpeed by remember { mutableStateOf(true) }
+            var simAutoSpeed by remember { mutableStateOf(false) }
             var simSpeedKmh by remember { mutableIntStateOf(50) }
             var simIndex by remember { mutableIntStateOf(0) }
             var isFollowGps by remember { mutableStateOf(true) }
@@ -407,7 +409,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val engine = tts ?: return
                 runCatching {
                     val viVoices = engine.voices?.filter {
-                        it.locale.language.equals("vi", ignoreCase = true)
+                        it.locale.language.equals("vi", ignoreCase = true) && !it.isNetworkConnectionRequired
                     }.orEmpty()
                     if (profile.isMale) {
                         val maleVoice = viVoices.firstOrNull { v ->
@@ -419,22 +421,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                         if (maleVoice != null) {
                             engine.voice = maleVoice
-                            engine.setPitch(profile.pitch)
-                            engine.setSpeechRate(profile.rate)
-                        } else {
-                            engine.defaultVoice?.let { engine.voice = it }
-                            engine.setPitch(profile.pitch)
-                            engine.setSpeechRate(profile.rate)
                         }
                     } else {
                         val femaleVoice = viVoices.firstOrNull { v ->
                             val n = v.name.lowercase()
                             n.contains("female") || n.contains("nu") || n.contains("gft")
-                        } ?: engine.defaultVoice
-                        if (femaleVoice != null) engine.voice = femaleVoice
-                        engine.setPitch(profile.pitch)
-                        engine.setSpeechRate(profile.rate)
+                        }
+                        if (femaleVoice != null) {
+                            engine.voice = femaleVoice
+                        }
                     }
+                    engine.setPitch(profile.pitch)
+                    engine.setSpeechRate(profile.rate)
                 }
             }
 
@@ -959,6 +957,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     runCatching {
                         when (event) {
                             Lifecycle.Event.ON_START -> {
+                                FloatingBubbleState.isAppForeground = true
                                 mv?.onStart()
                                 if (autoStartedBubble && FloatingBubbleState.isRunning) {
                                     stopService(Intent(this@MainActivity, FloatingSpeedBubbleService::class.java))
@@ -966,9 +965,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     autoStartedBubble = false
                                 }
                             }
-                            Lifecycle.Event.ON_RESUME -> mv?.onResume()
-                            Lifecycle.Event.ON_PAUSE -> mv?.onPause()
+                            Lifecycle.Event.ON_RESUME -> {
+                                FloatingBubbleState.isAppForeground = true
+                                mv?.onResume()
+                            }
+                            Lifecycle.Event.ON_PAUSE -> {
+                                FloatingBubbleState.isAppForeground = false
+                                mv?.onPause()
+                            }
                             Lifecycle.Event.ON_STOP -> {
+                                FloatingBubbleState.isAppForeground = false
                                 mv?.onStop()
                                 if (settings.showFloatingAiBubble && !FloatingBubbleState.isRunning && Settings.canDrawOverlays(this@MainActivity)) {
                                     ContextCompat.startForegroundService(
@@ -997,8 +1003,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(voiceProfile) {
-                applyVoiceProfile(voiceProfile)
+            LaunchedEffect(voiceProfile, ttsReadyNonce) {
+                if (ttsReadyNonce > 0) applyVoiceProfile(voiceProfile)
             }
 
             fun refreshOfflineRegions() {
@@ -1170,12 +1176,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             LaunchedEffect(cameraAlerts) {
-                val passed = cameraAlerts.firstOrNull { it.distanceMeters <= 55 }
-                    ?: safetyPoints.firstOrNull {
-                        (it.category == SafetyCategory.BIEN_BAO || it.category == SafetyCategory.CAMERA_TOC_DO) &&
-                            it.speedLimitKmh > 0 &&
-                            RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) <= 55.0
-                    }?.let { ConeAlert(it, 0) }
+                val passed = cameraAlerts.firstOrNull { it.distanceMeters <= 75 }
+                    ?: safetyPoints
+                        .filter {
+                            (it.category == SafetyCategory.BIEN_BAO || it.category == SafetyCategory.CAMERA_TOC_DO) &&
+                                it.speedLimitKmh > 0
+                        }
+                        .map { it to RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
+                        .filter { it.second <= 85.0 }
+                        .minByOrNull { it.second }
+                        ?.let { ConeAlert(it.first, it.second.toInt()) }
                 if (passed != null) {
                     val t = passed.point.title.lowercase()
                     if ("hết" in t || "kết thúc" in t || "dp.134" in t || "r.421" in t) {
@@ -1325,7 +1335,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                     val routeForSnap = activeRoute
                     val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
-                        RoutingClient.snapToRoute(filteredLat, filteredLon, routeForSnap.coordinates, maxSnapMeters = 24.0, headingDeg = if (loc.hasBearing()) loc.bearing else carBearing.toFloat())
+                        RoutingClient.snapToRoute(filteredLat, filteredLon, routeForSnap.coordinates, maxSnapMeters = 36.0, headingDeg = if (loc.hasBearing()) loc.bearing else carBearing.toFloat())
                     } else {
                         filteredLat to filteredLon
                     }
@@ -1480,7 +1490,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
                         if (curScreen != null) {
                             val errY = desiredCarY - curScreen.y
-                            if (kotlin.math.abs(errY) in 8f..(mvH * 0.45f)) {
+                            if (kotlin.math.abs(errY) >= 6f) {
                                 val step = errY * 0.08 * Math.pow(2.0, 16.0 - mapZoomLevel)
                                 lookAheadMeters = (lookAheadMeters + step).coerceIn(10.0, 6000.0)
                             }
@@ -1705,20 +1715,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            LaunchedEffect(settings.defaultNavZoom, settings.is3dPerspective, isFollowGps, isNorthUp, isRouteOverview, mapRef) {
+                if (isFollowGps && !isRouteOverview) {
+                    val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
+                    mapZoomLevel = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
+                    syncCarAndCamera(carLat, carLon, carBearing, true)
+                }
+            }
+
             LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, settings.vehicleIconSize, settings.vehicleIconScale, mapRef) {
                 mapRef?.getStyle { style ->
-                    lastLockPerp = null
-                lastCarGeoLat = 0.0
-                lastCarGeoLon = 0.0
-                val mapCarScale = (74f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
-                style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
+                    val useComposeCar = isFollowGps && !isNorthUp && !isRouteOverview
+                    val vis = if (useComposeCar) Property.NONE else Property.VISIBLE
+                    lastLockPerp = useComposeCar
+                    lastCarGeoLat = 0.0
+                    lastCarGeoLon = 0.0
+                    val mapCarScale = (74f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
+                    style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                     style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                        PropertyFactory.visibility(vis),
                         PropertyFactory.iconSize(mapCarScale)
                     )
                     style.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(
+                        PropertyFactory.visibility(vis),
                         PropertyFactory.circleRadius(22f * settings.vehicleIconScale)
                     )
                 }
+                if (isFollowGps) syncCarAndCamera(carLat, carLon, carBearing, true)
             }
 
             LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, isSimulating, (smoothLat * 250).toInt(), (smoothLon * 250).toInt(), speedKmh, mapRef) {
@@ -2019,6 +2042,39 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     NavigationForegroundService.stop(this@MainActivity)
                 }
             }
+
+            var lastTurnSpokenKey by remember { mutableStateOf("") }
+            LaunchedEffect(isNavigating, currentStepIndex, nextManeuverDistMeters, turnText, settings.turnAnnounceMeters) {
+                if (!isNavigating || activeRoute == null || nextManeuverDistMeters < 0) {
+                    if (!isNavigating) lastTurnSpokenKey = ""
+                    return@LaunchedEffect
+                }
+                val bucket = when {
+                    nextManeuverDistMeters <= settings.turnAnnounceMeters -> "now"
+                    nextManeuverDistMeters in (settings.turnAnnounceMeters + 1)..220 -> "near"
+                    nextManeuverDistMeters >= 350 -> "far"
+                    else -> ""
+                }
+                if (bucket.isNotEmpty()) {
+                    val key = "${currentStepIndex}_$bucket"
+                    if (key != lastTurnSpokenKey) {
+                        lastTurnSpokenKey = key
+                        val spoken = when (bucket) {
+                            "now" -> turnText
+                            "near" -> "Còn $nextManeuverDistMeters mét, $turnText"
+                            else -> {
+                                val distSay = if (nextManeuverDistMeters >= 1000) {
+                                    String.format("%.1f ki lô mét", nextManeuverDistMeters / 1000.0)
+                                } else {
+                                    "${(nextManeuverDistMeters / 100) * 100} mét"
+                                }
+                                "Đi tiếp $distSay, sau đó $turnText"
+                            }
+                        }
+                        speakIfAllowed(spoken, isAlert = false, utteranceId = "turn_$key")
+                    }
+                }
+            }
             val stepDistText = if (nextManeuverDistMeters >= 0) {
                 if (nextManeuverDistMeters >= 1000) String.format("Còn %.1f km", nextManeuverDistMeters / 1000.0) else "Còn $nextManeuverDistMeters m"
             } else if (isFollowGps) "Đang bám vị trí GPS" else "Đang xem bản đồ tự do"
@@ -2283,7 +2339,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             simAutoSpeed = false
                             simSpeedKmh = it
                             if (isSimulating) speedKmh = it
-                            aiReplyBanner = "🚗 Tốc độ giả lập: $it km/h"
                         },
                         onEnableSimAutoSpeed = {
                             simAutoSpeed = true
@@ -2948,7 +3003,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            runCatching { tts?.language = Locale("vi", "VN") }
+            runCatching {
+                tts?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                val res = tts?.setLanguage(Locale("vi", "VN"))
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(Locale("vi"))
+                }
+                ttsReadyNonce++
+            }
         }
     }
 

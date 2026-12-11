@@ -1030,19 +1030,37 @@ private fun CockpitLeftSimControls(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(if (simAutoSpeed) "Theo biển báo" else "Tốc độ tự chọn", color = Color(0xFFBAE6FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    Text("$simSpeedKmh km/h", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF1E293B), RoundedCornerShape(6.dp))
+                                .border(1.dp, Color(0xFF475569), RoundedCornerShape(6.dp))
+                                .clickable { cb.onChangeSimSpeed((simSpeedKmh - 10).coerceAtLeast(20)) }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) { Text("−10", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        Text("$simSpeedKmh km/h", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF1E293B), RoundedCornerShape(6.dp))
+                                .border(1.dp, Color(0xFF475569), RoundedCornerShape(6.dp))
+                                .clickable { cb.onChangeSimSpeed((simSpeedKmh + 10).coerceAtMost(140)) }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) { Text("+10", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
                 }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(if (simAutoSpeed) Color(0xFF059669) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
                         .border(1.dp, if (simAutoSpeed) Color(0xFF34D399) else Color(0xFF475569), RoundedCornerShape(8.dp))
-                        .clickable { cb.onEnableSimAutoSpeed() }
+                        .clickable {
+                            if (simAutoSpeed) cb.onChangeSimSpeed(simSpeedKmh) else cb.onEnableSimAutoSpeed()
+                        }
                         .padding(vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (simAutoSpeed) "✓ Đang tự động theo biển báo" else "🔄 Bật tự động theo biển báo",
+                        if (simAutoSpeed) "✓ Theo biển báo (chạm để tự chỉnh)" else "🔄 Bật tự động theo biển báo",
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -1759,34 +1777,14 @@ private fun AiVoiceBarOverlay(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .background(Color(0xD90F172A), RoundedCornerShape(20.dp))
-                    .border(1.dp, if (isListening) Color(0xFF38BDF8) else Color(0xFF334155), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
-                when {
-                    isListening && partialText.isNotBlank() -> {
-                        Text("🎙️ $partialText", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                    isListening -> {
-                        Text("🎙️ Đang nghe lệnh của bạn...", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                    else -> {
-                        Text("Thử nói ", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("\"Dẫn đường đến Bitexco\"", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            // Thanh điều khiển giọng nói dưới cùng giống hình 1
+            // Khung AI nền trắng bo tròn 4 góc, nút mic thu nhỏ + dòng chữ nghe lệnh ngay dưới mic
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFA020617), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-                    .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .background(Color.White, RoundedCornerShape(24.dp))
+                    .border(1.5.dp, Color(0xFFE2E8F0), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1798,61 +1796,77 @@ private fun AiVoiceBarOverlay(
                     Box(
                         modifier = Modifier
                             .size(28.dp)
-                            .background(Color.White, CircleShape),
+                            .background(Color(0xFF0F172A), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("?", color = Color(0xFF020617), fontSize = 16.sp, fontWeight = FontWeight.Black)
+                        Text("?", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Black)
                     }
-                    Text("HƯỚNG DẪN", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("HƯỚNG DẪN", color = Color(0xFF0F172A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .background(if (isListening) Color(0xFF0284C7) else Color(0xFF0369A1), CircleShape)
-                        .border(if (isListening) 3.dp else 2.dp, if (isListening) Color(0xFF7DD3FC) else Color(0xFF38BDF8), CircleShape)
-                        .clickable { onStartVoice() },
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Canvas(modifier = Modifier.size(28.dp)) {
-                        val w = size.width
-                        val h = size.height
-                        val cx = w / 2f
-                        val micColor = Color.White
-                        // Mic capsule
-                        drawRoundRect(
-                            color = micColor,
-                            topLeft = Offset(cx - w * 0.16f, h * 0.12f),
-                            size = Size(w * 0.32f, h * 0.44f),
-                            cornerRadius = CornerRadius(w * 0.16f, w * 0.16f)
-                        )
-                        // U-shaped cradle arc
-                        val arcStroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round)
-                        drawArc(
-                            color = micColor,
-                            startAngle = 0f,
-                            sweepAngle = 180f,
-                            useCenter = false,
-                            topLeft = Offset(cx - w * 0.28f, h * 0.26f),
-                            size = Size(w * 0.56f, h * 0.44f),
-                            style = arcStroke
-                        )
-                        // Stem & base
-                        drawLine(
-                            color = micColor,
-                            start = Offset(cx, h * 0.70f),
-                            end = Offset(cx, h * 0.86f),
-                            strokeWidth = w * 0.085f,
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
-                            color = micColor,
-                            start = Offset(cx - w * 0.18f, h * 0.86f),
-                            end = Offset(cx + w * 0.18f, h * 0.86f),
-                            strokeWidth = w * 0.085f,
-                            cap = StrokeCap.Round
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(if (isListening) Color(0xFF0284C7) else Color(0xFF0369A1), CircleShape)
+                            .border(if (isListening) 2.5.dp else 1.5.dp, if (isListening) Color(0xFF38BDF8) else Color(0xFF7DD3FC), CircleShape)
+                            .clickable { onStartVoice() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(20.dp)) {
+                            val w = size.width
+                            val h = size.height
+                            val cx = w / 2f
+                            val micColor = Color.White
+                            drawRoundRect(
+                                color = micColor,
+                                topLeft = Offset(cx - w * 0.16f, h * 0.12f),
+                                size = Size(w * 0.32f, h * 0.44f),
+                                cornerRadius = CornerRadius(w * 0.16f, w * 0.16f)
+                            )
+                            val arcStroke = Stroke(width = w * 0.09f, cap = StrokeCap.Round)
+                            drawArc(
+                                color = micColor,
+                                startAngle = 0f,
+                                sweepAngle = 180f,
+                                useCenter = false,
+                                topLeft = Offset(cx - w * 0.28f, h * 0.26f),
+                                size = Size(w * 0.56f, h * 0.44f),
+                                style = arcStroke
+                            )
+                            drawLine(
+                                color = micColor,
+                                start = Offset(cx, h * 0.70f),
+                                end = Offset(cx, h * 0.86f),
+                                strokeWidth = w * 0.09f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = micColor,
+                                start = Offset(cx - w * 0.18f, h * 0.86f),
+                                end = Offset(cx + w * 0.18f, h * 0.86f),
+                                strokeWidth = w * 0.09f,
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
+                    val micSubText = when {
+                        isListening && partialText.isNotBlank() -> partialText
+                        isListening -> "Đang nghe lệnh..."
+                        else -> "Nhấn mic để nói"
+                    }
+                    Text(
+                        text = micSubText,
+                        color = if (isListening) Color(0xFF0284C7) else Color(0xFF334155),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Column(
@@ -1861,7 +1875,7 @@ private fun AiVoiceBarOverlay(
                     modifier = Modifier.clickable { showAiSettings = true }
                 ) {
                     Text("⚙️", fontSize = 24.sp)
-                    Text("CÀI ĐẶT", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("CÀI ĐẶT", color = Color(0xFF0F172A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

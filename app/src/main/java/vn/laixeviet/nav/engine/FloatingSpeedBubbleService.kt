@@ -39,6 +39,7 @@ object FloatingBubbleState {
     @Volatile var speedLimitKmh: Int = 50
     @Volatile var alertLine: String = "An toàn"
     @Volatile var isOverSpeed: Boolean = false
+    @Volatile var isAppForeground: Boolean = false
 }
 
 class FloatingSpeedBubbleService : Service() {
@@ -54,6 +55,7 @@ class FloatingSpeedBubbleService : Service() {
 
     private val ticker = object : Runnable {
         override fun run() {
+            container?.visibility = if (FloatingBubbleState.isAppForeground) android.view.View.GONE else android.view.View.VISIBLE
             speedView?.text = "${FloatingBubbleState.speedKmh}"
             speedView?.setTextColor(
                 if (FloatingBubbleState.isOverSpeed) Color.parseColor("#FCA5A5") else Color.WHITE
