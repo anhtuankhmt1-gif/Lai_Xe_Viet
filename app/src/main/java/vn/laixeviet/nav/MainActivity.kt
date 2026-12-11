@@ -1854,6 +1854,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             val turnText = currentStep?.instruction ?: "Đi thẳng theo tuyến đường"
+            val nextManeuverDistMeters = if (currentStep != null) {
+                RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
+            } else -1
             var stoppedLightId by remember { mutableStateOf<String?>(null) }
             var stoppedLightAtMs by remember { mutableLongStateOf(0L) }
             LaunchedEffect(speedKmh, cameraAlerts) {
@@ -1903,9 +1906,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     NavigationForegroundService.stop(this@MainActivity)
                 }
             }
-            val nextManeuverDistMeters = if (currentStep != null) {
-                RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
-            } else -1
             val stepDistText = if (nextManeuverDistMeters >= 0) {
                 if (nextManeuverDistMeters >= 1000) String.format("Còn %.1f km", nextManeuverDistMeters / 1000.0) else "Còn $nextManeuverDistMeters m"
             } else if (isFollowGps) "Đang bám vị trí GPS" else "Đang xem bản đồ tự do"
