@@ -89,7 +89,7 @@ object OtaUpdateManager {
                 if (apkUrl.isBlank()) continue
 
                 val remoteSemver = parseSemver(tag)
-                val remoteCode = remoteSemver.first * 1000 + remoteSemver.second * 100 + remoteSemver.third
+                val remoteCode = remoteSemver.first * 10000 + remoteSemver.second * 100 + remoteSemver.third
                 val hasUpdate = isRemoteNewer(remoteSemver, localSemver) || remoteCode > BuildConfig.VERSION_CODE
                 val info = ReleaseInfo(
                     tagName = tag,
@@ -119,11 +119,28 @@ object OtaUpdateManager {
             val apkFile = File(updateDir, "laixeviet-update.apk")
             if (apkFile.exists()) apkFile.delete()
 
-            val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "LaiXeVietNav/${BuildConfig.VERSION_NAME}")
-                connectTimeout = 15000
-                readTimeout = 30000
+            var currentUrl = downloadUrl
+            var conn: HttpURLConnection
+            var redirects = 0
+            while (true) {
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "LaiXeVietNav/${BuildConfig.VERSION_NAME}")
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                }
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308) && redirects < 5) {
+                    val loc = conn.getHeaderField("Location") ?: break
+                    conn.disconnect()
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                    redirects++
+                } else {
+                    break
+                }
+            }
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("Không tải được APK (HTTP ${conn.responseCode}).")
             }
             val totalBytes = conn.contentLengthLong.coerceAtLeast(1L)
             var downloaded = 0L

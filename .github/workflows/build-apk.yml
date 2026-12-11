@@ -26,6 +26,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Extract App Version
+        run: |
+          BASE_VER=$(grep -oE 'versionName = "[0-9]+\.[0-9]+' app/build.gradle.kts | head -n1 | grep -oE '[0-9]+\.[0-9]+')
+          if [ -z "$BASE_VER" ]; then BASE_VER="2.14"; fi
+          echo "APP_TAG=v${BASE_VER}.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "APP_NAME=Lái Xe Việt v${BASE_VER}.${{ github.run_number }}" >> "$GITHUB_ENV"
+
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
 
@@ -38,14 +45,15 @@ jobs:
       - name: Publish GitHub Release for OTA Update
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.12.${{ github.run_number }}
-          name: Lái Xe Việt v2.12.${{ github.run_number }}
+          tag_name: ${{ env.APP_TAG }}
+          name: ${{ env.APP_NAME }}
           body: |
-            Cập nhật tự động từ GitHub (Build #${{ github.run_number }}):
-            - Tốc độ thực theo Thông tư 38/2024/TT-BGTVT & cự ly an toàn 35m–100m
-            - Chỉ cảnh báo Camera toàn quốc & trạm thu phí BOT kèm giá vé
-            - Trợ lý AI & tìm đường bằng ra lệnh giọng nói tiếng Việt
-            - Bộ cài đặt chuẩn Vietmap Live (GPS AI, bù tốc độ, âm ding, tránh BOT)
-            - Hỗ trợ cập nhật OTA trực tiếp trong Cài đặt
+            Cập nhật tự động từ GitHub (${{ env.APP_TAG }}):
+            - Bộ 7 biểu tượng phương tiện PNG sắc nét không bóng
+            - Trợ lý AI dạng biểu tượng tròn kéo thả tự do & Tìm đường trên thanh điều hướng
+            - Chọn tuyến thông minh theo loại xe, chạm trực tiếp trên bản đồ, đủ Bắt đầu / Tạm dừng / Kết thúc
+            - Thiết kế lại Chi tiết lộ trình (chạm ngoài để thu nhỏ), tự đẩy xe lên khi mở
+            - Sửa nút định vị về xe, ẩn thanh cảnh báo giọng nói, thêm 7 giọng đọc tiếng Việt
+            - Đồng bộ phiên bản & hỗ trợ tải cập nhật trực tiếp bằng biểu tượng ⬇️
           files: app/build/outputs/apk/debug/app-debug.apk
           make_latest: true
