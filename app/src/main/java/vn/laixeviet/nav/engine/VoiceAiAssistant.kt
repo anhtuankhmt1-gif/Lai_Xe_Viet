@@ -1,9 +1,21 @@
 package vn.laixeviet.nav.engine
 
+import java.text.Normalizer
+
 sealed class AiCommand {
     data class NavigateTo(val query: String) : AiCommand()
+    data class SearchNearby(val amenityTag: String, val label: String) : AiCommand()
     data class ToggleSimulation(val enable: Boolean) : AiCommand()
     data class ToggleHud(val enable: Boolean) : AiCommand()
+    data class Toggle3D(val enable: Boolean) : AiCommand()
+    data class SetMapStyle(val mode: MapStyleMode) : AiCommand()
+    data class ZoomMap(val delta: Double) : AiCommand()
+    data object RecenterMap : AiCommand()
+    data object ToggleRouteOverview : AiCommand()
+    data object SwitchAlternateRoute : AiCommand()
+    data object StartNavigation : AiCommand()
+    data object PauseNavigation : AiCommand()
+    data object ResumeNavigation : AiCommand()
     data class SetAvoidTolls(val enable: Boolean) : AiCommand()
     data class SetAvoidMotorways(val enable: Boolean) : AiCommand()
     data object StopNavigation : AiCommand()
@@ -12,7 +24,63 @@ sealed class AiCommand {
     data class AnswerText(val reply: String) : AiCommand()
 }
 
+data class AiNavContext(
+    val currentSpeedKmh: Int,
+    val speedLimitKmh: Int,
+    val safeDistanceMeters: Int,
+    val currentRoadName: String = "Đường bộ Việt Nam",
+    val remainingDistanceMeters: Int = 0,
+    val remainingDurationSec: Int = 0,
+    val isNavigating: Boolean = false,
+    val nearestCamera: ConeAlert? = null,
+    val nearestToll: Pair<TollBooth, Int>? = null
+)
+
 object VoiceAiAssistant {
+    private fun normalizeVi(input: String): String {
+        val n = Normalizer.normalize(input, Normalizer.Form.NFD)
+        return n.replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
+            .replace('đ', 'd')
+            .replace('Đ', 'D')
+            .lowercase()
+            .replace(Regex("[,.?!;:\"'()\\[\\]]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun fixCommonSttTypos(norm: String): String {
+        return norm
+            .replace("phat nguon", "phat nguoi")
+            .replace("phat nguoi", "phat nguoi")
+            .replace("hat u de", "hud")
+            .replace("h u d", "hud")
+            .replace("cao toc", "cao toc")
+            .replace("tram thu phi", "tram thu phi")
+            .replace("tram bot", "tram thu phi")
+            .replace("cay sang", "cay xang")
+            .replace("do sang", "do xang")
+            .replace("tram xac", "tram sac")
+            .replace("sac dien", "tram sac")
+    }
+
+    fun parseCandidatesAndRespond(
+        candidates: List<String>,
+        ctx: AiNavContext
+    ): AiCommand {
+        val cleaned = candidates.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleaned.isEmpty()) {
+            return AiCommand.AnswerText("Tôi chưa nghe rõ. Bạn hãy nói lại lệnh hoặc điểm đến nhé.")
+        }
+        // Check if any candidate matches a clear non-navigation command first
+        for (c in cleaned) {
+            val cmd = parseSingle(c, ctx, allowFallbackNav = false)
+            if (cmd != null) return cmd
+        }
+        // Otherwise use best candidate for navigation / fallback
+        return parseSingle(cleaned.first(), ctx, allowFallbackNav = true)
+            ?: AiCommand.AnswerText("Tôi chưa nghe rõ điểm đến. Bạn hãy nói ví dụ: Tìm đường đi Nha Trang.")
+    }
+
     fun parseAndRespond(
         rawTranscript: String,
         currentSpeedKmh: Int,
@@ -21,83 +89,200 @@ object VoiceAiAssistant {
         nearestCamera: ConeAlert?,
         nearestToll: Pair<TollBooth, Int>?
     ): AiCommand {
+        return parseCandidatesAndRespond(
+            listOf(rawTranscript),
+            AiNavContext(
+                currentSpeedKmh = currentSpeedKmh,
+                speedLimitKmh = speedLimitKmh,
+                safeDistanceMeters = safeDistanceMeters,
+                nearestCamera = nearestCamera,
+                nearestToll = nearestToll
+            )
+        )
+    }
+
+    private fun parseSingle(
+        rawTranscript: String,
+        ctx: AiNavContext,
+        allowFallbackNav: Boolean
+    ): AiCommand? {
         val text = rawTranscript.trim()
-        val lower = text.lowercase()
+        val norm = fixCommonSttTypos(normalizeVi(text))
+        if (norm.isBlank()) return null
+
+        fun hasAny(vararg keys: String): Boolean = keys.any { norm.contains(it) }
 
         return when {
-            lower.contains("dừng dẫn đường") || lower.contains("hủy dẫn đường") || lower.contains("tắt dẫn đường") ->
+            // Navigation lifecycle
+            hasAny("dung dan duong", "huy dan duong", "tat dan duong", "ket thuc dan duong", "thoat dan duong") ->
                 AiCommand.StopNavigation
-            lower.contains("bật giả lập") || lower.contains("chạy thử") ->
+            hasAny("bat dau dan duong", "bat dan duong", "di thoi", "xuat phat") ->
+                AiCommand.StartNavigation
+            hasAny("tam dung dan duong", "tam dung", "dung tam") ->
+                AiCommand.PauseNavigation
+            hasAny("tiep tuc dan duong", "tiep tuc") ->
+                AiCommand.ResumeNavigation
+            hasAny("doi tuyen", "tuyen khac", "duong khac", "chon tuyen khac") ->
+                AiCommand.SwitchAlternateRoute
+
+            // Simulation
+            hasAny("bat gia lap", "chay gia lap", "chay thu", "mo gia lap") ->
                 AiCommand.ToggleSimulation(true)
-            lower.contains("tắt giả lập") || lower.contains("dừng giả lập") ->
+            hasAny("tat gia lap", "dung gia lap", "ngung gia lap") ->
                 AiCommand.ToggleSimulation(false)
-            lower.contains("bật hud") || lower.contains("chiếu kính") ->
+
+            // Display / Map controls
+            hasAny("bat hud", "chieu kinh", "mo hud") ->
                 AiCommand.ToggleHud(true)
-            lower.contains("tắt hud") ->
+            hasAny("tat hud", "dong hud") ->
                 AiCommand.ToggleHud(false)
-            lower.contains("tránh trạm thu phí") || lower.contains("né trạm thu phí") || lower.contains("không đi bot") ->
+            hasAny("bat 3d", "che do 3d", "nghieng ban do") ->
+                AiCommand.Toggle3D(true)
+            hasAny("tat 3d", "che do 2d", "ban do 2d") ->
+                AiCommand.Toggle3D(false)
+            hasAny("ve tinh", "ban do ve tinh") ->
+                AiCommand.SetMapStyle(MapStyleMode.SATELLITE)
+            hasAny("ban dem", "che do toi", "giao dien toi") ->
+                AiCommand.SetMapStyle(MapStyleMode.DARK_NIGHT)
+            hasAny("ban ngay", "che do sang", "giao dien sang") ->
+                AiCommand.SetMapStyle(MapStyleMode.LIGHT_3D)
+            hasAny("phong to", "zoom to", "nhin gan") ->
+                AiCommand.ZoomMap(1.5)
+            hasAny("thu nho", "zoom nho", "nhin xa") ->
+                AiCommand.ZoomMap(-1.5)
+            hasAny("ve vi tri", "theo xe", "dinh vi lai", "giua ban do") ->
+                AiCommand.RecenterMap
+            hasAny("toan tuyen", "xem toan tuyen", "xem ca tuyen") ->
+                AiCommand.ToggleRouteOverview
+
+            // Routing preferences
+            hasAny("tranh tram thu phi", "ne tram thu phi", "khong di bot", "tranh bot") ->
                 AiCommand.SetAvoidTolls(true)
-            lower.contains("đi trạm thu phí") || lower.contains("bỏ tránh trạm") ->
+            hasAny("di tram thu phi", "bo tranh tram", "cho di bot") ->
                 AiCommand.SetAvoidTolls(false)
-            lower.contains("tránh cao tốc") || lower.contains("không đi cao tốc") ->
+            hasAny("tranh cao toc", "khong di cao toc", "ne cao toc") ->
                 AiCommand.SetAvoidMotorways(true)
-            lower.contains("tắt tiếng") || lower.contains("im lặng") ->
+            hasAny("di cao toc", "bo tranh cao toc") ->
+                AiCommand.SetAvoidMotorways(false)
+
+            // Audio
+            hasAny("tat tieng", "im lang", "tat am thanh", "tat giong noi") ->
                 AiCommand.Mute
-            lower.contains("bật tiếng") || lower.contains("bật giọng nói") ->
+            hasAny("bat tieng", "bat am thanh", "bat giong noi", "mo tieng") ->
                 AiCommand.Unmute
 
-            lower.contains("camera") || lower.contains("phạt nguội") -> {
-                val reply = if (nearestCamera != null) {
-                    "Phía trước ${nearestCamera.distanceMeters} mét có ${nearestCamera.point.title}."
+            // Nearby POI search
+            hasAny("cay xang", "tram xang", "do xang") ->
+                AiCommand.SearchNearby("fuel", "Cây xăng")
+            hasAny("tram sac", "sac dien", "sac xe", "vinfast") ->
+                AiCommand.SearchNearby("charging_station", "Trạm sạc EV")
+            hasAny("benh vien", "cap cuu", "phong kham", "tram y te") ->
+                AiCommand.SearchNearby("hospital", "Bệnh viện")
+            hasAny("nha thuoc", "hieu thuoc") ->
+                AiCommand.SearchNearby("pharmacy", "Nhà thuốc")
+            hasAny("bai do xe", "gui xe", "bai xe") ->
+                AiCommand.SearchNearby("parking", "Bãi đỗ xe")
+            hasAny("sua xe", "gara", "va lop", "bao duong") ->
+                AiCommand.SearchNearby("car_repair", "Gara sửa xe")
+            hasAny("quan an", "nha hang", "an uong", "quan com", "quan pho") ->
+                AiCommand.SearchNearby("restaurant", "Quán ăn / Nhà hàng")
+            hasAny("ca phe", "cafe", "quan nuoc") ->
+                AiCommand.SearchNearby("cafe", "Quán cà phê")
+            hasAny("atm", "ngan hang", "rut tien") ->
+                AiCommand.SearchNearby("atm", "ATM / Ngân hàng")
+
+            // Smart Contextual Q&A
+            hasAny("con bao xa", "bao nhieu km nua", "may gio toi", "bao lau nua", "khi nao toi") -> {
+                val reply = if (ctx.isNavigating && ctx.remainingDistanceMeters > 0) {
+                    val km = ctx.remainingDistanceMeters / 1000.0
+                    val mins = (ctx.remainingDurationSec / 60).coerceAtLeast(1)
+                    String.format("Còn %.1f ki lô mét nữa sẽ tới nơi, dự kiến khoảng %d phút.", km, mins)
                 } else {
-                    "Trong phạm vi 2 ki lô mét phía trước chưa phát hiện camera phạt nguội nào."
+                    "Hiện tại bạn chưa chọn tuyến đường dẫn đường nào."
                 }
                 AiCommand.AnswerText(reply)
             }
-            lower.contains("trạm thu phí") || lower.contains("giá vé") || lower.contains("bot") -> {
-                val reply = if (nearestToll != null) {
-                    "Phía trước ${nearestToll.second} mét là ${nearestToll.first.name}, giá vé tham khảo ${nearestToll.first.feeVnd}."
+            hasAny("duong nao", "ten duong", "dang o dau") -> {
+                AiCommand.AnswerText("Bạn đang đi trên ${ctx.currentRoadName}, tốc độ cho phép là ${ctx.speedLimitKmh} ki lô mét trên giờ.")
+            }
+            hasAny("camera", "phat nguoi", "ban toc do") -> {
+                val reply = if (ctx.nearestCamera != null) {
+                    "Phía trước ${ctx.nearestCamera.distanceMeters} mét có ${ctx.nearestCamera.point.title}."
                 } else {
-                    "Không có trạm thu phí nào trong bán kính 2 ki lô mét."
+                    "Trong phạm vi phía trước chưa phát hiện camera phạt nguội nào."
                 }
                 AiCommand.AnswerText(reply)
             }
-            lower.contains("tốc độ") || lower.contains("bao nhiêu km") || lower.contains("giới hạn") -> {
+            hasAny("tram thu phi", "gia ve", "phi bot") -> {
+                val reply = if (ctx.nearestToll != null) {
+                    "Phía trước ${ctx.nearestToll.second} mét là ${ctx.nearestToll.first.name}, giá vé tham khảo ${ctx.nearestToll.first.feeVnd}."
+                } else {
+                    "Không có trạm thu phí nào trong bán kính 2 ki lô mét phía trước."
+                }
+                AiCommand.AnswerText(reply)
+            }
+            hasAny("toc do", "bao nhieu km", "gioi han", "chay duoc bao nhieu") -> {
                 AiCommand.AnswerText(
-                    "Tốc độ hiện tại là $currentSpeedKmh km/h, giới hạn tuyến đường là $speedLimitKmh km/h. Theo Thông tư 38/2024, cần giữ cự ly tối thiểu $safeDistanceMeters mét."
+                    "Tốc độ hiện tại là ${ctx.currentSpeedKmh} ki lô mét trên giờ, giới hạn tuyến đường là ${ctx.speedLimitKmh}. Cần giữ cự ly tối thiểu ${ctx.safeDistanceMeters} mét."
                 )
             }
-            lower.contains("cự ly") || lower.contains("khoảng cách an toàn") -> {
+            hasAny("cu ly", "khoang cach an toan") -> {
                 AiCommand.AnswerText(
-                    "Ở tốc độ $speedLimitKmh km/h, cự ly an toàn tối thiểu theo Thông tư 38/2024 là $safeDistanceMeters mét."
+                    "Ở tốc độ ${ctx.speedLimitKmh} ki lô mét trên giờ, khoảng cách an toàn tối thiểu theo Thông tư 38/2024 là ${ctx.safeDistanceMeters} mét."
                 )
             }
-            lower.contains("vượt đèn đỏ") || lower.contains("mức phạt") -> {
+            hasAny("vuot den do", "muc phat", "nong do con") -> {
                 AiCommand.AnswerText(
-                    "Lỗi vượt đèn đỏ đối với ô tô bị phạt nặng và trừ điểm giấy phép lái xe. Hãy giảm tốc khi qua giao lộ có camera."
+                    "Theo Nghị định 168, vượt đèn đỏ ô tô bị phạt từ 18 đến 20 triệu đồng và trừ điểm giấy phép lái xe. Hãy luôn tuân thủ tín hiệu giao thông."
                 )
+            }
+            hasAny("chao", "xin chao", "ban la ai", "ten gi") -> {
+                AiCommand.AnswerText("Chào bạn, tôi là trợ lý AI Lái Xe Việt. Bạn có thể yêu cầu tìm đường, tìm cây xăng, hỏi tốc độ hoặc camera phía trước.")
             }
 
             else -> {
-                val prefixes = listOf(
-                    "tìm đường đến ", "tìm đường đi ", "tìm đường tới ", "tìm đường về ",
-                    "dẫn đường đến ", "dẫn đường đi ", "dẫn đường tới ", "dẫn đường về ",
-                    "chỉ đường đến ", "chỉ đường đi ", "chỉ đường tới ", "chỉ đường về ",
-                    "đi đến ", "đi tới ", "tới ", "đến ", "về ", "tìm "
-                )
-                var dest = text
-                for (p in prefixes) {
-                    if (lower.startsWith(p)) {
-                        dest = text.substring(p.length).trim()
-                        break
-                    }
-                }
-                if (dest.isBlank()) {
-                    AiCommand.AnswerText("Tôi chưa nghe rõ điểm đến. Bạn hãy nói ví dụ: Tìm đường đi Nha Trang.")
+                if (!allowFallbackNav) return null
+                val dest = extractDestination(text)
+                if (dest.length < 2) {
+                    AiCommand.AnswerText("Tôi chưa nghe rõ yêu cầu. Bạn có thể nói: Tìm đường đi Nha Trang, hoặc Tìm cây xăng gần đây.")
                 } else {
                     AiCommand.NavigateTo(dest)
                 }
             }
         }
+    }
+
+    private fun extractDestination(raw: String): String {
+        var cleaned = raw.trim()
+        val politeFillers = listOf(
+            "làm ơn ", "giúp tôi ", "giúp mình ", "cho tôi ", "cho mình ",
+            "mình muốn ", "tôi muốn ", "bạn ơi ", "em ơi ", "trợ lý ơi ", "hãy "
+        )
+        for (f in politeFillers) {
+            if (cleaned.lowercase().startsWith(f)) {
+                cleaned = cleaned.substring(f.length).trim()
+            }
+        }
+        val prefixes = listOf(
+            "tìm đường đến ", "tìm đường đi ", "tìm đường tới ", "tìm đường về ", "tìm đường qua ",
+            "dẫn đường đến ", "dẫn đường đi ", "dẫn đường tới ", "dẫn đường về ", "dẫn đường qua ",
+            "chỉ đường đến ", "chỉ đường đi ", "chỉ đường tới ", "chỉ đường về ", "chỉ đường qua ",
+            "đi đến ", "đi tới ", "đi về ", "chạy đến ", "chạy tới ",
+            "tới ", "đến ", "về ", "tìm "
+        )
+        val lower = cleaned.lowercase()
+        for (p in prefixes) {
+            if (lower.startsWith(p)) {
+                cleaned = cleaned.substring(p.length).trim()
+                break
+            }
+        }
+        val trailingFillers = listOf(" nhé", " nha", " giúp tôi", " giùm", " với", " đi")
+        for (t in trailingFillers) {
+            if (cleaned.lowercase().endsWith(t)) {
+                cleaned = cleaned.substring(0, cleaned.length - t.length).trim()
+            }
+        }
+        return cleaned
     }
 }

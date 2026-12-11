@@ -63,6 +63,7 @@ import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import vn.laixeviet.nav.car.CarNavState
@@ -75,7 +76,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var toneGen: ToneGenerator? = null
     private val kalman = KalmanFilter2D()
     private var fusedLocationClient: FusedLocationProviderClient? = null
-    private var onVoiceResultCallback: ((String) -> Unit)? = null
+    private var onVoiceResultCallback: ((List<String>) -> Unit)? = null
+    private var isVoiceModalActive = false
 
     private val defaultLat = 11.5964
     private val defaultLon = 108.9736
@@ -196,11 +198,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        isVoiceModalActive = false
         if (result.resultCode == Activity.RESULT_OK) {
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val spoken = matches?.firstOrNull()?.trim()
-            if (!spoken.isNullOrBlank()) {
-                onVoiceResultCallback?.invoke(spoken)
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            if (matches.isNotEmpty()) {
+                onVoiceResultCallback?.invoke(matches)
             }
         }
     }
@@ -517,20 +522,77 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     .minByOrNull { it.second }
             }
 
-            fun handleAiCommandText(rawText: String) {
-                val cmd = VoiceAiAssistant.parseAndRespond(
-                    rawTranscript = rawText,
-                    currentSpeedKmh = speedKmh,
-                    speedLimitKmh = speedLimit,
-                    safeDistanceMeters = safeDistanceMeters,
-                    nearestCamera = cameraAlerts.firstOrNull(),
-                    nearestToll = nearestToll
+            fun handleAiCommandCandidates(candidates: List<String>) {
+                val remDist = activeRoute?.let { r ->
+                    val steps = r.steps
+                    if (steps.isEmpty()) r.totalDistanceMeters
+                    else steps.drop(currentStepIndex.coerceIn(0, steps.size)).sumOf { it.distanceMeters }
+                } ?: 0
+                val remDur = if (activeRoute != null && activeRoute!!.totalDistanceMeters > 0) {
+                    (activeRoute!!.totalDurationSec.toDouble() * remDist / activeRoute!!.totalDistanceMeters).toInt()
+                } else 0
+                val roadNow = activeRoute?.steps?.getOrNull(currentStepIndex.coerceIn(0, (activeRoute?.steps?.lastIndex ?: 0).coerceAtLeast(0)))?.roadName
+                    ?: liveRoadInfo?.roadName ?: "Đường bộ Việt Nam"
+
+                val cmd = VoiceAiAssistant.parseCandidatesAndRespond(
+                    candidates = candidates,
+                    ctx = AiNavContext(
+                        currentSpeedKmh = speedKmh,
+                        speedLimitKmh = speedLimit,
+                        safeDistanceMeters = safeDistanceMeters,
+                        currentRoadName = roadNow,
+                        remainingDistanceMeters = remDist,
+                        remainingDurationSec = remDur,
+                        isNavigating = isNavigating,
+                        nearestCamera = cameraAlerts.firstOrNull(),
+                        nearestToll = nearestToll
+                    )
                 )
                 when (cmd) {
                     is AiCommand.StopNavigation -> {
                         isNavigating = false
+                        isPaused = false
+                        isSimulating = false
+                        speedKmh = 0
+                        routes = emptyList()
                         aiReplyBanner = "Đã dừng dẫn đường."
                         speakIfAllowed("Đã dừng dẫn đường", false, "ai_stop")
+                    }
+                    is AiCommand.StartNavigation -> {
+                        if (routes.isNotEmpty()) {
+                            enterNavigationState()
+                            aiReplyBanner = "Bắt đầu dẫn đường."
+                            speakIfAllowed("Bắt đầu dẫn đường", false, "ai_start")
+                        } else {
+                            aiReplyBanner = "Chưa có tuyến đường. Hãy nói điểm đến để tôi tìm đường."
+                            speakIfAllowed(aiReplyBanner!!, false, "ai_start_none")
+                        }
+                    }
+                    is AiCommand.PauseNavigation -> {
+                        isNavigating = false
+                        isPaused = true
+                        wasSimulatingBeforePause = isSimulating
+                        isSimulating = false
+                        speedKmh = 0
+                        aiReplyBanner = "Đã tạm dừng dẫn đường."
+                        speakIfAllowed("Đã tạm dừng", false, "ai_pause")
+                    }
+                    is AiCommand.ResumeNavigation -> {
+                        if (routes.isNotEmpty()) {
+                            enterNavigationState()
+                            if (wasSimulatingBeforePause) isSimulating = true
+                            aiReplyBanner = "Tiếp tục dẫn đường."
+                            speakIfAllowed("Tiếp tục dẫn đường", false, "ai_resume")
+                        }
+                    }
+                    is AiCommand.SwitchAlternateRoute -> {
+                        if (routes.size > 1) {
+                            selectedRouteIndex = (selectedRouteIndex + 1) % routes.size
+                            aiReplyBanner = "Đã chuyển sang ${routes[selectedRouteIndex].routeLabel}."
+                            speakIfAllowed("Đã chuyển tuyến đường khác", false, "ai_alt")
+                        } else {
+                            aiReplyBanner = "Hiện chỉ có một tuyến đường."
+                        }
                     }
                     is AiCommand.ToggleSimulation -> {
                         isSimulating = cmd.enable
@@ -541,6 +603,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     is AiCommand.ToggleHud -> {
                         isHudMode = cmd.enable
                         aiReplyBanner = if (cmd.enable) "Đã bật chế độ HUD." else "Đã tắt HUD."
+                    }
+                    is AiCommand.Toggle3D -> {
+                        settings = settings.copy(is3dPerspective = cmd.enable)
+                        aiReplyBanner = if (cmd.enable) "Đã bật bản đồ 3D." else "Đã chuyển bản đồ 2D."
+                        speakIfAllowed(aiReplyBanner!!, false, "ai_3d")
+                    }
+                    is AiCommand.SetMapStyle -> {
+                        settings = settings.copy(mapStyleMode = cmd.mode)
+                        aiReplyBanner = "Đã đổi giao diện bản đồ: ${cmd.mode.label}."
+                        speakIfAllowed(aiReplyBanner!!, false, "ai_style")
+                    }
+                    is AiCommand.ZoomMap -> {
+                        manualZoomUntilMs = System.currentTimeMillis() + 6000L
+                        val targetZ = (mapZoomLevel + cmd.delta).coerceIn(5.0, 19.5)
+                        mapZoomLevel = targetZ
+                        mapRef?.animateCamera(CameraUpdateFactory.zoomTo(targetZ), 300)
+                        aiReplyBanner = if (cmd.delta > 0) "Đã phóng to bản đồ." else "Đã thu nhỏ bản đồ."
+                    }
+                    is AiCommand.RecenterMap -> {
+                        isFollowGps = true
+                        isRouteOverview = false
+                        isNorthUp = false
+                        aiReplyBanner = "Đã đưa bản đồ về vị trí xe."
+                    }
+                    is AiCommand.ToggleRouteOverview -> {
+                        isRouteOverview = !isRouteOverview
+                        aiReplyBanner = if (isRouteOverview) "Đang xem toàn tuyến." else "Đã quay lại góc nhìn dẫn đường."
                     }
                     is AiCommand.SetAvoidTolls -> {
                         settings = settings.copy(avoidTolls = cmd.enable)
@@ -560,6 +649,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         audioMode = AudioMode.ALL
                         aiReplyBanner = "Đã bật giọng nói trợ lý AI."
                         speakIfAllowed(aiReplyBanner!!, false, "ai_unmute")
+                    }
+                    is AiCommand.SearchNearby -> {
+                        aiReplyBanner = "Đang tìm ${cmd.label} gần đây..."
+                        speakIfAllowed("Đang tìm ${cmd.label} gần bạn", false, "ai_poi")
+                        scope.launch {
+                            val places = RoutingClient.searchNearbyCategory(cmd.amenityTag, cmd.label, carLat, carLon)
+                            val top = places.firstOrNull()
+                            if (top == null) {
+                                aiReplyBanner = "Chưa tìm thấy ${cmd.label} gần đây."
+                                speakIfAllowed(aiReplyBanner!!, false, "ai_poi_none")
+                            } else {
+                                val fetched = RoutingClient.fetchRoadRoutes(
+                                    carLat, carLon, top.lat, top.lon, top.name,
+                                    avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways, isMotorbike = (settings.vehicleIconStyle == VehicleIconStyle.MOTORBIKE), isHeavyTruck = (settings.vehicleType == VehicleType.TRUCK_HEAVY)
+                                )
+                                if (fetched.isNotEmpty()) {
+                                    routes = fetched
+                                    selectedRouteIndex = 0
+                                    simIndex = 0
+                                    isOffRoute = false
+                                    enterNavigationState()
+                                    aiReplyBanner = "Đang dẫn đường tới ${top.name} (${top.subtitle})"
+                                    speakIfAllowed("Tìm thấy ${top.name}, ${top.subtitle}. Bắt đầu dẫn đường.", false, "ai_poi_go")
+                                }
+                            }
+                        }
                     }
                     is AiCommand.AnswerText -> {
                         aiReplyBanner = cmd.reply
@@ -597,18 +712,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            onVoiceResultCallback = { spoken -> handleAiCommandText(spoken) }
+            fun handleAiCommandText(rawText: String) = handleAiCommandCandidates(listOf(rawText))
+
+            onVoiceResultCallback = { candidates -> handleAiCommandCandidates(candidates) }
 
             fun startVoiceRecognition() {
+                isVoiceModalActive = true
                 val launched = runCatching {
                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói: Tìm đường đi... hoặc hỏi AI")
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "vi-VN")
+                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói lệnh: Tìm đường đi..., Tìm cây xăng, Camera...")
                     }
                     voiceLauncher.launch(intent)
                 }.isSuccess
                 if (!launched) {
+                    isVoiceModalActive = false
                     aiReplyBanner = "Thiết bị chưa bật nhận dạng giọng nói Google. Hãy dùng nút 🤖 để nhập lệnh."
                 }
             }
@@ -642,7 +765,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (disposed) return
                     handler.postDelayed({
                         if (!disposed) {
-                            if (tts?.isSpeaking == true) {
+                            if (tts?.isSpeaking == true || isVoiceModalActive) {
                                 scheduleRestart(900L)
                             } else {
                                 runCatching { recognizer.startListening(listenIntent) }
@@ -656,7 +779,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val idx = norm.indexOf(wakeNorm)
                     if (idx < 0) return false
                     playAlertDing()
-                    val afterRaw = raw.substring((idx + settings.wakeWordPhrase.length).coerceAtMost(raw.length)).trim()
+                    val afterRaw = norm.substring((idx + wakeNorm.length).coerceAtMost(norm.length)).trim()
                     if (afterRaw.length >= 3) {
                         aiReplyBanner = "🎙️ Đã nhận khẩu lệnh: $afterRaw"
                         handleAiCommandText(afterRaw)
@@ -1084,6 +1207,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            var lastCamMoveLat = 0.0
+            var lastCamMoveLon = 0.0
+            var lastCamMoveBearing = -999.0
+            var lastCamMoveZoom = -1.0
+            var lastCamMoveTilt = -1.0
+            var smoothCamBearing = carBearing
+
             fun syncCarAndCamera(lat: Double, lon: Double, bearing: Double, follow: Boolean) {
                 val map = mapRef ?: return
                 val useComposeCar = follow && !isNorthUp && !isRouteOverview
@@ -1109,7 +1239,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             )
                         }
                         val targetRotate = bearing.toFloat()
-                        if (kotlin.math.abs(targetRotate - lastCarIconRotate) > 1.0f) {
+                        if (kotlin.math.abs(targetRotate - lastCarIconRotate) > 0.8f) {
                             lastCarIconRotate = targetRotate
                             st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
                                 PropertyFactory.iconRotate(targetRotate)
@@ -1118,29 +1248,43 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
                 if (follow) {
-                    val camBearing = if (isNorthUp) 0.0 else bearing
+                    val targetCamBearing = if (isNorthUp) 0.0 else bearing
+                    val bErr = (targetCamBearing - smoothCamBearing + 540.0) % 360.0 - 180.0
+                    smoothCamBearing = if (kotlin.math.abs(bErr) < 0.05) targetCamBearing
+                    else (smoothCamBearing + bErr.coerceIn(-2.2, 2.2) * 0.35 + 360.0) % 360.0
+
                     val mvH = (mapViewRef?.height ?: 0).toFloat()
-                    if (mvH > 0f) {
+                    if (mvH > 0f && kotlin.math.abs(bErr) < 4.0) {
                         val density = resources.displayMetrics.density
                         val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 105f * density)
                         val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else 2f) * density
                         val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
                         if (curScreen != null) {
                             val errY = desiredCarY - curScreen.y
-                            if (kotlin.math.abs(errY) in 2f..(mvH * 0.48f)) {
-                                val step = errY * 0.45 * Math.pow(2.0, 16.0 - mapZoomLevel)
+                            if (kotlin.math.abs(errY) in 8f..(mvH * 0.45f)) {
+                                val step = errY * 0.08 * Math.pow(2.0, 16.0 - mapZoomLevel)
                                 lookAheadMeters = (lookAheadMeters + step).coerceIn(10.0, 6000.0)
                             }
                         }
                     }
-                    map.moveCamera(
-                        CameraUpdateFactory.newCameraPosition(
-                            buildCarCameraPosition(
-                                lat, lon, camBearing, mapZoomLevel,
-                                if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0
+                    val targetTilt = if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0
+                    val moved = kotlin.math.abs(lat - lastCamMoveLat) > 1e-7 ||
+                        kotlin.math.abs(lon - lastCamMoveLon) > 1e-7 ||
+                        kotlin.math.abs(((smoothCamBearing - lastCamMoveBearing + 540.0) % 360.0) - 180.0) > 0.05 ||
+                        kotlin.math.abs(mapZoomLevel - lastCamMoveZoom) > 0.003 ||
+                        kotlin.math.abs(targetTilt - lastCamMoveTilt) > 0.1
+                    if (moved) {
+                        lastCamMoveLat = lat
+                        lastCamMoveLon = lon
+                        lastCamMoveBearing = smoothCamBearing
+                        lastCamMoveZoom = mapZoomLevel
+                        lastCamMoveTilt = targetTilt
+                        map.moveCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                buildCarCameraPosition(lat, lon, smoothCamBearing, mapZoomLevel, targetTilt)
                             )
                         )
-                    )
+                    }
                 }
             }
 
@@ -1152,20 +1296,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             LaunchedEffect(isSimulating) {
                 if (isSimulating) return@LaunchedEffect
+                var lastNs = System.nanoTime()
                 while (!isSimulating) {
+                    val nowNs = System.nanoTime()
+                    val dtSec = ((nowNs - lastNs) / 1_000_000_000.0).coerceIn(0.004, 0.05)
+                    lastNs = nowNs
+                    val posAlpha = 1.0 - kotlin.math.exp(-8.0 * dtSec)
+                    val rotAlpha = 1.0 - kotlin.math.exp(-5.5 * dtSec)
                     val dLat = targetGpsLat - carLat
                     val dLon = targetGpsLon - carLon
                     if (kotlin.math.abs(dLat) > 1e-8 || kotlin.math.abs(dLon) > 1e-8) {
-                        carLat += dLat * 0.14
-                        carLon += dLon * 0.14
+                        carLat += dLat * posAlpha
+                        carLon += dLon * posAlpha
                     }
                     val bDiff = (targetGpsBearing - carBearing + 540.0) % 360.0 - 180.0
-                    if (kotlin.math.abs(bDiff) > 0.2) {
-                        carBearing = (carBearing + bDiff * 0.15 + 360.0) % 360.0
+                    if (kotlin.math.abs(bDiff) > 0.1) {
+                        val maxStep = 90.0 * dtSec
+                        val delta = (bDiff * rotAlpha).coerceIn(-maxStep, maxStep)
+                        carBearing = (carBearing + delta + 360.0) % 360.0
                     }
                     if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
                         val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
-                        mapZoomLevel += (targetZ - mapZoomLevel) * 0.04
+                        mapZoomLevel += (targetZ - mapZoomLevel) * (1.0 - kotlin.math.exp(-2.5 * dtSec))
                     }
                     syncCarAndCamera(carLat, carLon, carBearing, isFollowGps)
                     delay(16L)
@@ -1198,7 +1350,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 enterNavigationState()
 
                 var segOffsetMeters = 0.0
+                var lastSimNs = System.nanoTime()
                 while (isSimulating) {
+                    val nowSimNs = System.nanoTime()
+                    val dtSec = ((nowSimNs - lastSimNs) / 1_000_000_000.0).coerceIn(0.004, 0.05)
+                    lastSimNs = nowSimNs
                     val currentPts = routes.getOrNull(selectedRouteIndex)?.coordinates ?: pts
                     if (currentPts.size < 2) break
                     var idx = simIndex.coerceIn(0, currentPts.lastIndex - 1)
@@ -1208,7 +1364,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                     val effectiveSimSpeed = if (simAutoSpeed) speedLimit.coerceIn(20, 120) else simSpeedKmh
                     if (simAutoSpeed && simSpeedKmh != effectiveSimSpeed) simSpeedKmh = effectiveSimSpeed
-                    val stepMeters = (effectiveSimSpeed.coerceAtLeast(10) / 3.6) * 0.016
+                    val stepMeters = (effectiveSimSpeed.coerceAtLeast(10) / 3.6) * dtSec
                     segOffsetMeters += stepMeters
                     while (segOffsetMeters >= segLenMeters && idx + 1 < currentPts.lastIndex) {
                         segOffsetMeters -= segLenMeters
@@ -1228,9 +1384,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                     val curLat = p1Lat + (p2Lat - p1Lat) * frac
                     val curLon = p1Lon + (p2Lon - p1Lon) * frac
-                    val targetBearing = RoutingClient.bearingBetween(p1Lat, p1Lon, p2Lat, p2Lon)
+                    var lookIdx = (idx + 1).coerceAtMost(currentPts.lastIndex)
+                    while (lookIdx < currentPts.lastIndex &&
+                        RoutingClient.haversineMeters(curLat, curLon, currentPts[lookIdx].first, currentPts[lookIdx].second) < 28.0
+                    ) {
+                        lookIdx++
+                    }
+                    val targetBearing = RoutingClient.bearingBetween(
+                        curLat, curLon,
+                        currentPts[lookIdx].first, currentPts[lookIdx].second
+                    )
                     val diff = (targetBearing - carBearing + 540.0) % 360.0 - 180.0
-                    carBearing = (carBearing + diff * 0.14 + 360.0) % 360.0
+                    val rotAlpha = 1.0 - kotlin.math.exp(-5.5 * dtSec)
+                    val maxTurn = 95.0 * dtSec
+                    carBearing = (carBearing + (diff * rotAlpha).coerceIn(-maxTurn, maxTurn) + 360.0) % 360.0
                     carLat = curLat
                     carLon = curLon
                     speedKmh = simSpeedKmh
