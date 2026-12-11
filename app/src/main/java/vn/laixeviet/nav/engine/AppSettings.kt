@@ -161,7 +161,7 @@ object SettingsStore {
             goongApiKey = p.getString("goongApiKey", def.goongApiKey) ?: def.goongApiKey,
             supabaseUrl = p.getString("supabaseUrl", def.supabaseUrl) ?: def.supabaseUrl,
             supabaseAnonKey = p.getString("supabaseAnonKey", def.supabaseAnonKey) ?: def.supabaseAnonKey,
-            allowAndroidAuto = p.getBoolean("allowAndroidAuto", def.allowAndroidAuto),
+            allowAndroidAuto = true,
             allowAppleCarPlay = p.getBoolean("allowAppleCarPlay", def.allowAppleCarPlay),
             alertSideRight = p.getBoolean("alertSideRight", def.alertSideRight),
             showEvStations = p.getBoolean("showEvStations", def.showEvStations),

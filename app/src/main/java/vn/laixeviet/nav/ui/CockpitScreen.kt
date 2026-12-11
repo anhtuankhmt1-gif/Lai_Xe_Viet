@@ -93,7 +93,6 @@ private enum class SettingsTab(val label: String) {
     ALERTS("Cảnh báo"),
     NAV("Dẫn đường"),
     AI_GPS("AI & GPS"),
-    AUTO_OTHER("Auto Play"),
     UPDATE("Cập nhật")
 }
 
@@ -2825,29 +2824,6 @@ private fun SettingsModalSheet(
                     }
                     SettingsSwitchRow("🤖 Hiển thị bong bóng AI nổi", settings.showFloatingAiBubble) {
                         cb.onUpdateSettings(settings.copy(showFloatingAiBubble = !settings.showFloatingAiBubble))
-                    }
-                }
-
-                SettingsTab.AUTO_OTHER -> {
-                    SettingsSwitchRow("🚘 Cho phép kết nối Android Auto", settings.allowAndroidAuto) {
-                        cb.onUpdateSettings(settings.copy(allowAndroidAuto = !settings.allowAndroidAuto))
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
-                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
-                            .padding(10.dp)
-                    ) {
-                        Text("🍎 Apple CarPlay (Giới hạn nền tảng)", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("CarPlay chỉ hỗ trợ trên thiết bị iOS/iPhone. Trên màn hình ô tô Android hoặc Android Box, hãy dùng Android Auto hoặc cài trực tiếp APK.", color = Color(0xFFCBD5E1), fontSize = 11.sp)
-                    }
-                    Button(
-                        onClick = { cb.onUpdateSettings(AppSettings()) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155))
-                    ) {
-                        Text("↺ Đặt lại mặc định", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
