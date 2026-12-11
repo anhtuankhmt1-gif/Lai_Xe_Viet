@@ -243,6 +243,7 @@ fun CockpitOverlay(
     var searchInputText by remember { mutableStateOf("") }
     var aiBtnOffsetX by remember { mutableFloatStateOf(0f) }
     var aiBtnOffsetY by remember { mutableFloatStateOf(0f) }
+    var showSimSlider by remember(state.isSimulating) { mutableStateOf(false) }
 
     LaunchedEffect(searchInputText, showSearchSheet) {
         val q = searchInputText.trim()
@@ -297,6 +298,8 @@ fun CockpitOverlay(
                     CockpitLeftSimControls(
                         isSimulating = state.isSimulating,
                         simSpeedKmh = state.simSpeedKmh,
+                        showSimSlider = showSimSlider,
+                        onToggleSimSlider = { showSimSlider = !showSimSlider },
                         cb = cb,
                         modifier = Modifier.align(Alignment.CenterStart)
                     )
@@ -305,6 +308,9 @@ fun CockpitOverlay(
                         carBearing = state.carBearing,
                         isFollowGps = state.isFollowGps,
                         isNorthUp = state.isNorthUp,
+                        is3dPerspective = state.settings.is3dPerspective,
+                        onOpenMapPicker = { showMapStylePicker = true },
+                        onOpenLiveCameras = { showLiveCamSheet = true },
                         cb = cb,
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
@@ -328,6 +334,17 @@ fun CockpitOverlay(
                 )
             }
 
+            if (state.isSimulating && showSimSlider) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { showSimSlider = false }
+                )
+            }
+
             // Nút Trợ lý AI dạng biểu tượng kéo thả tự do
             Box(
                 modifier = Modifier
@@ -341,7 +358,7 @@ fun CockpitOverlay(
                             aiBtnOffsetY += dragAmount.y
                         }
                     }
-                    .size(44.dp)
+                    .size(40.dp)
                     .background(Color(0xF04F46E5), CircleShape)
                     .border(1.5.dp, Color(0xFFA5B4FC), CircleShape)
                     .clickable { showAiSheet = true },
@@ -392,14 +409,28 @@ fun CockpitOverlay(
         }
 
         if (showReportSheet) {
-            IncidentReportSheet(
-                learnedCount = state.learnedCount,
-                onReportIncident = cb.onReportIncident,
-                onLearnSafetyPoint = cb.onLearnSafetyPoint,
-                onClearLearnedPoints = cb.onClearLearnedPoints,
-                onClose = { showReportSheet = false },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showReportSheet = false }
+            ) {
+                IncidentReportSheet(
+                    learnedCount = state.learnedCount,
+                    onReportIncident = cb.onReportIncident,
+                    onLearnSafetyPoint = cb.onLearnSafetyPoint,
+                    onClearLearnedPoints = cb.onClearLearnedPoints,
+                    onClose = { showReportSheet = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                )
+            }
         }
 
         if (showRouteDetailsSheet && activeRoute != null) {
@@ -442,17 +473,31 @@ fun CockpitOverlay(
         }
 
         if (showSettingsSheet) {
-            SettingsModalSheet(
-                state = state,
-                cb = cb,
-                activeSettingsTab = activeSettingsTab,
-                onSelectTab = { tab ->
-                    activeSettingsTab = tab
-                    if (tab == SettingsTab.NAV) cb.onRefreshOfflineRegions()
-                },
-                onClose = { showSettingsSheet = false },
-                modifier = Modifier.align(Alignment.Center)
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showSettingsSheet = false }
+            ) {
+                SettingsModalSheet(
+                    state = state,
+                    cb = cb,
+                    activeSettingsTab = activeSettingsTab,
+                    onSelectTab = { tab ->
+                        activeSettingsTab = tab
+                        if (tab == SettingsTab.NAV) cb.onRefreshOfflineRegions()
+                    },
+                    onClose = { showSettingsSheet = false },
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                )
+            }
         }
     }
 }
@@ -756,18 +801,7 @@ private fun CockpitTopHud(
                             )
                         }
                     }
-                    if (state.speedKmh >= 40) {
-                        Column(
-                            modifier = Modifier
-                                .background(Color(0xE60F172A), RoundedCornerShape(12.dp))
-                                .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("Cự ly", color = Color(0xFF94A3B8), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${state.safeDistanceMeters}m", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Black)
-                        }
-                    }
+
                 }
 
                 // Cảnh báo xếp dọc gọn gàng (tối đa 2 cảnh báo ưu tiên, chống chồng chéo)
@@ -831,70 +865,45 @@ private fun CockpitTopHud(
                 }
             }
 
-            // Cụm nút nhanh ngang gọn gàng (tránh chồng lấn cụm điều khiển bên phải)
+            // Cụm nút nhanh đồng bộ 40.dp (Âm thanh & Cập nhật)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val rel = state.latestRelease
                 if ((rel != null && rel.hasUpdate) || state.isDownloadingUpdate) {
                     Box(
                         modifier = Modifier
-                            .background(Color(0xFF0284C7), RoundedCornerShape(12.dp))
-                            .border(1.5.dp, Color(0xFF7DD3FC), RoundedCornerShape(12.dp))
+                            .size(40.dp)
+                            .background(Color(0xFF0284C7), CircleShape)
+                            .border(1.5.dp, Color(0xFF7DD3FC), CircleShape)
                             .clickable(enabled = !state.isDownloadingUpdate && rel != null) {
                                 if (rel != null) cb.onDownloadAndInstallUpdate(rel.downloadUrl)
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             if (state.isDownloadingUpdate) "${(state.downloadProgress * 100).toInt()}%" else "⬇️",
                             color = Color.White,
-                            fontSize = 13.sp,
+                            fontSize = if (state.isDownloadingUpdate) 10.sp else 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .background(Color(0xF00F172A), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(12.dp))
-                        .clickable { onOpenMapPicker() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .size(40.dp)
+                        .background(Color(0xF00F172A), CircleShape)
+                        .border(1.dp, Color(0xFF334155), CircleShape)
+                        .clickable { cb.onCycleAudioMode() },
                     contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        if (state.settings.is3dPerspective) "3D" else "2D",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xF00F172A), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
-                        .clickable { cb.onCycleAudioMode() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     val audioIcon = when (state.audioMode) {
                         AudioMode.ALL -> "🔊"
                         AudioMode.ALERTS_ONLY -> "🔔"
                         AudioMode.MUTE -> "🔇"
                     }
-                    Text(audioIcon, fontSize = 14.sp)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xF00F172A), RoundedCornerShape(12.dp))
-                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
-                        .clickable { onOpenLiveCameras() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    Text("📹", fontSize = 14.sp)
+                    Text(audioIcon, fontSize = 16.sp)
                 }
             }
         }
@@ -906,28 +915,31 @@ private fun CockpitRightControls(
     carBearing: Double,
     isFollowGps: Boolean,
     isNorthUp: Boolean,
+    is3dPerspective: Boolean,
+    onOpenMapPicker: () -> Unit,
+    onOpenLiveCameras: () -> Unit,
     cb: CockpitCallbacks,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .background(Color(0xCC0F172A), RoundedCornerShape(16.dp))
-            .border(1.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
+            .background(Color(0xCC0F172A), RoundedCornerShape(20.dp))
+            .border(1.dp, Color(0xFF334155), RoundedCornerShape(20.dp))
             .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomIn() },
+            modifier = Modifier.size(40.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomIn() },
             contentAlignment = Alignment.Center
-        ) { Text("+", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("+", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
         Box(
-            modifier = Modifier.size(38.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomOut() },
+            modifier = Modifier.size(40.dp).background(Color(0xFF1E293B), CircleShape).clickable { cb.onZoomOut() },
             contentAlignment = Alignment.Center
-        ) { Text("−", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+        ) { Text("−", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
                 .background(if (isNorthUp) Color(0xFF0284C7) else Color(0xFF1E293B), CircleShape)
                 .border(1.dp, if (isNorthUp) Color(0xFF38BDF8) else Color.Transparent, CircleShape)
                 .clickable { cb.onResetNorth() },
@@ -941,7 +953,7 @@ private fun CockpitRightControls(
         }
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(40.dp)
                 .background(if (isFollowGps) Color(0xFF2563EB) else Color(0xFF1E293B), CircleShape)
                 .clickable { cb.onToggleFollowGps() },
             contentAlignment = Alignment.Center
@@ -959,6 +971,30 @@ private fun CockpitRightControls(
                 drawLine(Color.White, Offset(c.x + r - 1f, c.y), Offset(c.x + r + len, c.y), strokeWidth = 2.dp.toPx())
             }
         }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(Color(0xFF1E293B), CircleShape)
+                .border(1.dp, Color(0xFF38BDF8), CircleShape)
+                .clickable { onOpenMapPicker() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                if (is3dPerspective) "3D" else "2D",
+                color = Color(0xFF38BDF8),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(Color(0xFF1E293B), CircleShape)
+                .clickable { onOpenLiveCameras() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("📹", fontSize = 16.sp)
+        }
     }
 }
 
@@ -966,10 +1002,11 @@ private fun CockpitRightControls(
 private fun CockpitLeftSimControls(
     isSimulating: Boolean,
     simSpeedKmh: Int,
+    showSimSlider: Boolean,
+    onToggleSimSlider: () -> Unit,
     cb: CockpitCallbacks,
     modifier: Modifier = Modifier
 ) {
-    var showSimSlider by remember(isSimulating) { mutableStateOf(false) }
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -977,15 +1014,15 @@ private fun CockpitLeftSimControls(
     ) {
         Column(
             modifier = Modifier
-                .background(Color(0xCC0F172A), RoundedCornerShape(16.dp))
-                .border(1.dp, if (isSimulating) Color(0xFF38BDF8) else Color(0xFF334155), RoundedCornerShape(16.dp))
+                .background(Color(0xCC0F172A), RoundedCornerShape(20.dp))
+                .border(1.dp, if (isSimulating) Color(0xFF38BDF8) else Color(0xFF334155), RoundedCornerShape(20.dp))
                 .padding(4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(40.dp)
                     .background(if (isSimulating) Color(0xFFDC2626) else Color(0xFF0284C7), CircleShape)
                     .border(1.5.dp, if (isSimulating) Color(0xFFFCA5A5) else Color(0xFF7DD3FC), CircleShape)
                     .clickable { cb.onToggleSimulating() },
@@ -996,14 +1033,14 @@ private fun CockpitLeftSimControls(
             if (isSimulating) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(40.dp)
                         .background(Color(0xFF0369A1), CircleShape)
                         .border(1.5.dp, Color(0xFF7DD3FC), CircleShape)
-                        .clickable { showSimSlider = !showSimSlider },
+                        .clickable { onToggleSimSlider() },
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("$simSpeedKmh", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
+                        Text("$simSpeedKmh", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
                         Text("km/h", color = Color(0xFFE0F2FE), fontSize = 7.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -1078,34 +1115,41 @@ private fun CockpitBottomArea(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
 
-        // Hàng nút góc gọn (Cài đặt + AI bên trái; HUD + Báo cáo bên phải), chừa khoảng giữa thoáng cho xe
+        // Hàng nút góc đồng bộ 40.dp: Cài đặt bên trái; HUD xếp dọc phía trên Báo cáo bên phải
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Bottom
         ) {
             Box(
                 modifier = Modifier
-                    .background(Color(0xF00F172A), RoundedCornerShape(14.dp))
-                    .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
-                    .clickable { onOpenSettingsSheet() }
-                    .padding(horizontal = 11.dp, vertical = 8.dp)
-            ) { Text("☰", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                    .size(40.dp)
+                    .background(Color(0xF00F172A), CircleShape)
+                    .border(1.dp, Color(0xFF334155), CircleShape)
+                    .clickable { onOpenSettingsSheet() },
+                contentAlignment = Alignment.Center
+            ) { Text("☰", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
                 Box(
                     modifier = Modifier
-                        .background(Color(0xF00F172A), RoundedCornerShape(14.dp))
-                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
-                        .clickable { cb.onToggleHud() }
-                        .padding(horizontal = 11.dp, vertical = 8.dp)
-                ) { Text("HUD", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        .size(40.dp)
+                        .background(Color(0xF00F172A), CircleShape)
+                        .border(1.dp, Color(0xFF334155), CircleShape)
+                        .clickable { cb.onToggleHud() },
+                    contentAlignment = Alignment.Center
+                ) { Text("HUD", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold) }
                 Box(
                     modifier = Modifier
-                        .background(Color(0xF0B45309), RoundedCornerShape(14.dp))
-                        .clickable { onOpenReportSheet() }
-                        .padding(horizontal = 11.dp, vertical = 8.dp)
-                ) { Text("⚠️", fontSize = 14.sp) }
+                        .size(40.dp)
+                        .background(Color(0xF0B45309), CircleShape)
+                        .border(1.dp, Color(0xFFFBBF24), CircleShape)
+                        .clickable { onOpenReportSheet() },
+                    contentAlignment = Alignment.Center
+                ) { Text("⚠️", fontSize = 16.sp) }
             }
         }
 

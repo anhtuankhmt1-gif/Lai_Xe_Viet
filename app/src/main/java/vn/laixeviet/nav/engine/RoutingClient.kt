@@ -93,10 +93,10 @@ object RoutingClient {
     }
 
     fun smartZoomForSpeed(speedKmh: Int): Double = when {
-        speedKmh <= 25 -> 16.6
-        speedKmh <= 55 -> 16.1
-        speedKmh <= 85 -> 15.5
-        else -> 14.8
+        speedKmh <= 25 -> 17.8
+        speedKmh <= 55 -> 17.3
+        speedKmh <= 85 -> 16.7
+        else -> 16.0
     }
 
     fun smartTiltForSpeed(speedKmh: Int): Double = when {

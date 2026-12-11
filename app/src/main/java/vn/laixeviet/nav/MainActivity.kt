@@ -263,6 +263,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var bottomBarHeightPx by remember { mutableIntStateOf(0) }
             var bottomBarTopYPx by remember { mutableFloatStateOf(0f) }
             var lookAheadMeters by remember { mutableDoubleStateOf(180.0) }
+            var lastCarGeoLat by remember { mutableDoubleStateOf(0.0) }
+            var lastCarGeoLon by remember { mutableDoubleStateOf(0.0) }
+            var lastLockPerp by remember { mutableStateOf<Boolean?>(null) }
+            var lastCarIconRotate by remember { mutableFloatStateOf(-999f) }
             var liveRoadInfo by remember { mutableStateOf<RoadSpeedInfo?>(null) }
             var activeSignOverrideLimit by remember { mutableStateOf<Int?>(null) }
             val initialSaved = remember { SettingsStore.load(this@MainActivity) }
@@ -1048,15 +1052,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun syncCarAndCamera(lat: Double, lon: Double, bearing: Double, follow: Boolean) {
                 val map = mapRef ?: return
                 map.style?.let { st ->
-                    st.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
-                        buildFeatureCollection(listOf(lat to lon))
-                    )
+                    if (kotlin.math.abs(lat - lastCarGeoLat) > 1e-7 || kotlin.math.abs(lon - lastCarGeoLon) > 1e-7) {
+                        lastCarGeoLat = lat
+                        lastCarGeoLon = lon
+                        st.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
+                            buildFeatureCollection(listOf(lat to lon))
+                        )
+                    }
                     val lockPerp = follow && !isNorthUp
-                    st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
-                        PropertyFactory.iconAnchor(if (lockPerp) "bottom" else "center"),
-                        PropertyFactory.iconRotationAlignment(if (lockPerp) "viewport" else "map"),
-                        PropertyFactory.iconRotate(if (lockPerp) 0f else bearing.toFloat())
-                    )
+                    val targetRotate = if (lockPerp) 0f else bearing.toFloat()
+                    if (lastLockPerp != lockPerp) {
+                        lastLockPerp = lockPerp
+                        lastCarIconRotate = targetRotate
+                        st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                            PropertyFactory.iconAnchor(if (lockPerp) "bottom" else "center"),
+                            PropertyFactory.iconRotationAlignment(if (lockPerp) "viewport" else "map"),
+                            PropertyFactory.iconRotate(targetRotate)
+                        )
+                    } else if (!lockPerp && kotlin.math.abs(targetRotate - lastCarIconRotate) > 0.6f) {
+                        lastCarIconRotate = targetRotate
+                        st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                            PropertyFactory.iconRotate(targetRotate)
+                        )
+                    }
                 }
                 if (follow) {
                     val camBearing = if (isNorthUp) 0.0 else bearing
@@ -1192,7 +1210,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, settings.vehicleIconSize, mapRef) {
                 mapRef?.getStyle { style ->
-                    style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
+                    lastLockPerp = null
+                lastCarGeoLat = 0.0
+                lastCarGeoLon = 0.0
+                style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                     style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
                         PropertyFactory.iconSize(settings.vehicleIconSize.scale)
                     )
@@ -1368,6 +1389,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconIgnorePlacement(true),
                     PropertyFactory.iconSize(0.85f)
                 ))
+                lastLockPerp = null
+                lastCarGeoLat = 0.0
+                lastCarGeoLon = 0.0
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
