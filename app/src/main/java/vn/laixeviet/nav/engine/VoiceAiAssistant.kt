@@ -1,5 +1,11 @@
 package vn.laixeviet.nav.engine
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.Normalizer
 
 sealed class AiCommand {
@@ -299,5 +305,81 @@ object VoiceAiAssistant {
             "phan rang" -> "Phan Rang"
             else -> cleaned
         }
+    }
+
+    suspend fun parseWithOptionalGemini(
+        candidates: List<String>,
+        ctx: AiNavContext,
+        apiKey: String
+    ): AiCommand = withContext(Dispatchers.IO) {
+        val local = parseCandidatesAndRespond(candidates, ctx)
+        val trimmedKey = apiKey.trim()
+        val bestTranscript = candidates.firstOrNull { it.isNotBlank() }?.trim()
+        if (trimmedKey.isBlank() || bestTranscript.isNullOrBlank()) {
+            return@withContext local
+        }
+        // Fast-path for unambiguous local commands (stop/pause/hud/speed)
+        if (local !is AiCommand.NavigateTo && local !is AiCommand.AnswerText) {
+            return@withContext local
+        }
+        runCatching {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$trimmedKey")
+            val prompt = """
+                Bạn là trợ lý dẫn đường ô tô tại Việt Nam. Hãy phân tích câu lệnh của tài xế và trả về DUY NHẤT 1 JSON object hợp lệ (không markdown):
+                {"intent":"NAVIGATE|SEARCH_NEARBY|AVOID_TOLL|ALLOW_TOLL|STOP|PAUSE|RESUME|SWITCH_ROUTE|HUD_ON|HUD_OFF|ANSWER","query":"tên địa điểm nếu NAVIGATE","amenity":"fuel|charging_station|restaurant|cafe|hospital|atm nếu SEARCH_NEARBY","label":"tên tiếng Việt loại địa điểm","reply":"câu trả lời ngắn dưới 25 từ nếu ANSWER"}
+                Ngữ cảnh: đường hiện tại=${ctx.currentRoadName}, tốc độ=${ctx.currentSpeedKmh}/${ctx.speedLimitKmh} km/h, đang dẫn đường=${ctx.isNavigating}.
+                Câu lệnh: "$bestTranscript"
+            """.trimIndent()
+            val payload = JSONObject().apply {
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                }))
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.1)
+                    put("maxOutputTokens", 180)
+                    put("responseMimeType", "application/json")
+                })
+            }
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 2200
+                readTimeout = 2500
+                doOutput = true
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) return@withContext local
+            val resp = conn.inputStream.bufferedReader().use { it.readText() }
+            val textOut = JSONObject(resp)
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                ?.optString("text", "") ?: ""
+            val cleanJson = textOut.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val obj = JSONObject(cleanJson)
+            when (obj.optString("intent").uppercase()) {
+                "NAVIGATE" -> {
+                    val q = obj.optString("query").trim()
+                    if (q.isNotBlank()) AiCommand.NavigateTo(q) else local
+                }
+                "SEARCH_NEARBY" -> {
+                    val am = obj.optString("amenity", "fuel").ifBlank { "fuel" }
+                    val lb = obj.optString("label", "địa điểm").ifBlank { "địa điểm" }
+                    AiCommand.SearchNearby(am, lb)
+                }
+                "AVOID_TOLL" -> AiCommand.SetAvoidTolls(true)
+                "ALLOW_TOLL" -> AiCommand.SetAvoidTolls(false)
+                "STOP" -> AiCommand.StopNavigation
+                "PAUSE" -> AiCommand.PauseNavigation
+                "RESUME" -> AiCommand.ResumeNavigation
+                "SWITCH_ROUTE" -> AiCommand.SwitchAlternateRoute
+                "HUD_ON" -> AiCommand.ToggleHud(true)
+                "HUD_OFF" -> AiCommand.ToggleHud(false)
+                "ANSWER" -> {
+                    val r = obj.optString("reply").trim()
+                    if (r.isNotBlank()) AiCommand.AnswerText(r) else local
+                }
+                else -> local
+            }
+        }.getOrDefault(local)
     }
 }

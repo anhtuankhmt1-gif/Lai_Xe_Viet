@@ -59,7 +59,8 @@ data class TollBooth(
     val name: String,
     val lat: Double,
     val lon: Double,
-    val feeVnd: String
+    val feeVnd: String,
+    val baseFeeGroup1Vnd: Int = 35000
 )
 
 object RoutingClient {
@@ -69,12 +70,16 @@ object RoutingClient {
         lat: Double,
         lon: Double,
         coords: List<Pair<Double, Double>>,
-        maxSnapMeters: Double = 28.0
+        maxSnapMeters: Double = 28.0,
+        headingDeg: Float = -1f
     ): Pair<Double, Double> {
         if (coords.size < 2) return lat to lon
         var bestDist = Double.MAX_VALUE
         var bestLat = lat
         var bestLon = lon
+        var bestAlignedDist = Double.MAX_VALUE
+        var bestAlignedLat = lat
+        var bestAlignedLon = lon
         for (i in 0 until coords.lastIndex) {
             val (ax, ay) = coords[i]
             val (bx, by) = coords[i + 1]
@@ -90,6 +95,18 @@ object RoutingClient {
                 bestLat = px
                 bestLon = py
             }
+            if (headingDeg >= 0f && d <= maxSnapMeters) {
+                val segBrg = bearingBetween(ax, ay, bx, by)
+                val diff = kotlin.math.abs((segBrg - headingDeg + 540.0) % 360.0 - 180.0)
+                if (diff <= 65.0 && d < bestAlignedDist) {
+                    bestAlignedDist = d
+                    bestAlignedLat = px
+                    bestAlignedLon = py
+                }
+            }
+        }
+        if (headingDeg >= 0f && bestAlignedDist <= maxSnapMeters) {
+            return bestAlignedLat to bestAlignedLon
         }
         return if (bestDist <= maxSnapMeters) bestLat to bestLon else lat to lon
     }
@@ -154,14 +171,41 @@ object RoutingClient {
     }
 
     val nationwideTolls: List<TollBooth> = listOf(
-        TollBooth("bot_cam_lam", "Trạm thu phí Cao tốc Cam Lâm – Vĩnh Hảo", 11.7910, 109.0590, "~130.000đ"),
-        TollBooth("bot_ca_na", "Trạm thu phí BOT Cà Ná (QL1A)", 11.3450, 108.8940, "~35.000đ"),
-        TollBooth("bot_ninh_loc", "Trạm thu phí BOT Ninh Lộc (Khánh Hòa)", 12.4480, 109.1670, "~35.000đ"),
-        TollBooth("bot_long_phuoc", "Trạm thu phí Cao tốc Long Thành – Dầu Giây", 10.7932, 106.8420, "~98.000đ"),
-        TollBooth("bot_phap_van", "Trạm thu phí Cao tốc Pháp Vân – Cầu Giẽ", 20.8920, 105.8620, "~45.000đ"),
-        TollBooth("bot_hai_van", "Trạm thu phí Hầm Hải Vân", 16.1780, 108.1310, "~110.000đ"),
-        TollBooth("bot_hn_hp", "Trạm thu phí Cao tốc Hà Nội – Hải Phòng", 20.9220, 106.2480, "~210.000đ")
+        TollBooth("bot_cam_lam", "Trạm thu phí Cao tốc Cam Lâm – Vĩnh Hảo", 11.7910, 109.0590, "~130.000đ", 130000),
+        TollBooth("bot_nt_cl", "Trạm thu phí Cao tốc Nha Trang – Cam Lâm", 12.0650, 109.1150, "~75.000đ", 75000),
+        TollBooth("bot_ca_na", "Trạm thu phí BOT Cà Ná (QL1A)", 11.3450, 108.8940, "~35.000đ", 35000),
+        TollBooth("bot_cam_thinh", "Trạm thu phí BOT Cam Thịnh (QL1A)", 11.8620, 109.1180, "~35.000đ", 35000),
+        TollBooth("bot_ninh_loc", "Trạm thu phí BOT Ninh Lộc (Khánh Hòa)", 12.4480, 109.1670, "~35.000đ", 35000),
+        TollBooth("bot_long_phuoc", "Trạm thu phí Cao tốc Long Thành – Dầu Giây", 10.7932, 106.8420, "~98.000đ", 98000),
+        TollBooth("bot_trung_luong", "Trạm thu phí Cao tốc TP.HCM – Trung Lương", 10.6350, 106.4520, "~40.000đ", 40000),
+        TollBooth("bot_phap_van", "Trạm thu phí Cao tốc Pháp Vân – Cầu Giẽ", 20.8920, 105.8620, "~45.000đ", 45000),
+        TollBooth("bot_hai_van", "Trạm thu phí Hầm Hải Vân", 16.1780, 108.1310, "~110.000đ", 110000),
+        TollBooth("bot_dn_qn", "Trạm thu phí Cao tốc Đà Nẵng – Quảng Ngãi", 15.6520, 108.3950, "~120.000đ", 120000),
+        TollBooth("bot_nb_lc", "Trạm thu phí Cao tốc Nội Bài – Lào Cai", 21.3100, 105.5800, "~150.000đ", 150000),
+        TollBooth("bot_hn_hp", "Trạm thu phí Cao tốc Hà Nội – Hải Phòng", 20.9220, 106.2480, "~210.000đ", 210000)
     )
+
+    fun estimateRouteTolls(coords: List<Pair<Double, Double>>, vehicleGroup: Int = 1): Pair<Int, Int> {
+        if (coords.size < 2) return 0 to 0
+        val mult = when (vehicleGroup.coerceIn(1, 5)) {
+            1 -> 1.0
+            2 -> 1.4
+            3 -> 2.0
+            4 -> 2.8
+            else -> 3.8
+        }
+        var count = 0
+        var total = 0
+        for (toll in nationwideTolls) {
+            val d = minDistanceToRouteSegmentsMeters(toll.lat, toll.lon, coords)
+            if (d <= 450.0) {
+                count++
+                val fee = ((toll.baseFeeGroup1Vnd * mult) / 1000.0).toInt() * 1000
+                total += fee
+            }
+        }
+        return count to total
+    }
 
     private val localVietnamCatalog: List<SearchPlace> = listOf(
         SearchPlace("Phường Bảo An, Khánh Hòa", 11.5964, 108.9736, "Phan Rang – Tháp Chàm, Khánh Hòa"),
@@ -259,6 +303,59 @@ object RoutingClient {
             segmentSpeedKmh >= 45.0 -> 60
             else -> 50
         }
+    }
+
+    suspend fun searchAlongRoute(
+        amenityTag: String,
+        label: String,
+        coords: List<Pair<Double, Double>>,
+        curLat: Double,
+        curLon: Double
+    ): List<SearchPlace> = withContext(Dispatchers.IO) {
+        if (coords.size < 2) return@withContext searchNearbyCategory(amenityTag, label, curLat, curLon)
+        var nearestIdx = 0
+        var bestD = Double.MAX_VALUE
+        for (i in coords.indices) {
+            val d = haversineMeters(curLat, curLon, coords[i].first, coords[i].second)
+            if (d < bestD) {
+                bestD = d
+                nearestIdx = i
+            }
+        }
+        val forwardCoords = coords.subList(nearestIdx, coords.size)
+        if (forwardCoords.size < 2) return@withContext searchNearbyCategory(amenityTag, label, curLat, curLon)
+        val targets = mutableListOf<Pair<Double, Double>>()
+        val sampleDistances = listOf(2500.0, 7000.0, 15000.0)
+        var acc = 0.0
+        var sIdx = 0
+        for (i in 0 until forwardCoords.lastIndex) {
+            acc += haversineMeters(forwardCoords[i].first, forwardCoords[i].second, forwardCoords[i + 1].first, forwardCoords[i + 1].second)
+            while (sIdx < sampleDistances.size && acc >= sampleDistances[sIdx]) {
+                targets.add(forwardCoords[i + 1])
+                sIdx++
+            }
+            if (sIdx >= sampleDistances.size) break
+        }
+        if (targets.isEmpty()) targets.add(forwardCoords[forwardCoords.size / 2])
+
+        val seen = HashSet<String>()
+        val collected = mutableListOf<Pair<SearchPlace, Double>>()
+        for ((tLat, tLon) in targets) {
+            val batch = searchNearbyCategory(amenityTag, label, tLat, tLon)
+            for (p in batch) {
+                val key = "${p.name}|${(p.lat * 1000).toInt()}|${(p.lon * 1000).toInt()}"
+                if (!seen.add(key)) continue
+                val distToForward = minDistanceToRouteSegmentsMeters(p.lat, p.lon, forwardCoords)
+                if (distToForward <= 850.0) {
+                    val fwdDistKm = haversineMeters(curLat, curLon, p.lat, p.lon) / 1000.0
+                    val updated = p.copy(subtitle = String.format("Dọc tuyến · %.1f km phía trước", fwdDistKm))
+                    collected.add(updated to fwdDistKm)
+                }
+            }
+            if (collected.size >= 5) break
+        }
+        if (collected.isEmpty()) return@withContext searchNearbyCategory(amenityTag, label, curLat, curLon)
+        collected.sortedBy { it.second }.map { it.first }
     }
 
     suspend fun searchNearbyCategory(

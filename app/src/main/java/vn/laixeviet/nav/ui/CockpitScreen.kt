@@ -142,7 +142,10 @@ data class CockpitUiState(
     val isPaused: Boolean = false,
     val simAutoSpeed: Boolean = true,
     val vehicleBitmap: android.graphics.Bitmap? = null,
-    val pendingCommunityPoint: SafetyPoint? = null
+    val pendingCommunityPoint: SafetyPoint? = null,
+    val estimatedTollCount: Int = 0,
+    val estimatedTollVnd: Int = 0,
+    val nextManeuverDistanceMeters: Int = -1
 )
 
 class CockpitCallbacks(
@@ -228,6 +231,12 @@ private fun formatDurationVi(totalMinutes: Int): String {
     } else {
         "$m phút"
     }
+}
+
+private fun formatTollVnd(vnd: Int): String {
+    if (vnd <= 0) return "0đ"
+    val k = vnd / 1000
+    return "$k.000đ"
 }
 
 private fun formatEtaTime(totalDurationSec: Int): String {
@@ -740,6 +749,46 @@ private fun CockpitTopHud(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
+                }
+                if (state.estimatedTollVnd > 0) {
+                    Text(
+                        "🚧 Phí BOT dự kiến: ~${formatTollVnd(state.estimatedTollVnd)} (${state.estimatedTollCount} trạm · Nhóm ${state.settings.vehicleTollGroup})",
+                        color = Color(0xFFFDE68A),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (state.nextManeuverDistanceMeters in 1..400) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF065F46), RoundedCornerShape(10.dp))
+                            .border(1.5.dp, Color(0xFFFFFFFF), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "BẢNG CHỈ DẪN LỐI RA (${state.nextManeuverDistanceMeters}m)",
+                                color = Color(0xFFA7F3D0),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                state.turnText,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            if (state.turnText.lowercase().contains("trái")) "↖️" else if (state.turnText.lowercase().contains("phải")) "↗️" else "⬆️",
+                            fontSize = 20.sp
+                        )
+                    }
                 }
             }
         } else {
@@ -2400,6 +2449,29 @@ private fun SettingsModalSheet(
                             }
                         }
                     }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("🧠 Gemini Flash API Key (tùy chọn cho AI thông minh):", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = settings.geminiApiKey,
+                            onValueChange = { cb.onUpdateSettings(settings.copy(geminiApiKey = it.trim())) },
+                            singleLine = true,
+                            placeholder = { Text("Dán AIza... (bỏ trống sẽ dùng AI nội bộ)", color = Color(0xFF64748B), fontSize = 11.sp) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF38BDF8),
+                                unfocusedBorderColor = Color(0xFF475569)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     SettingsSwitchRow("🤖 Hiển thị bong bóng AI nổi", settings.showFloatingAiBubble) {
                         cb.onUpdateSettings(settings.copy(showFloatingAiBubble = !settings.showFloatingAiBubble))
                     }
@@ -2409,8 +2481,15 @@ private fun SettingsModalSheet(
                     SettingsSwitchRow("🚘 Cho phép kết nối Android Auto", settings.allowAndroidAuto) {
                         cb.onUpdateSettings(settings.copy(allowAndroidAuto = !settings.allowAndroidAuto))
                     }
-                    SettingsSwitchRow("🍎 Cho phép kết nối Apple CarPlay", settings.allowAppleCarPlay) {
-                        cb.onUpdateSettings(settings.copy(allowAppleCarPlay = !settings.allowAppleCarPlay))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text("🍎 Apple CarPlay (Giới hạn nền tảng)", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("CarPlay chỉ hỗ trợ trên thiết bị iOS/iPhone. Trên màn hình ô tô Android hoặc Android Box, hãy dùng Android Auto hoặc cài trực tiếp APK.", color = Color(0xFFCBD5E1), fontSize = 11.sp)
                     }
                     Button(
                         onClick = { cb.onUpdateSettings(AppSettings()) },
@@ -2615,6 +2694,32 @@ private fun SettingsNavTabContent(
     }
     SettingsSwitchRow("🛣️ Tránh trạm thu phí (BOT)", settings.avoidTolls) {
         cb.onUpdateSettings(settings.copy(avoidTolls = !settings.avoidTolls))
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("🚧 Nhóm xe tính phí BOT dự kiến (Nhóm 1: <12 chỗ):", color = Color(0xFFFDE68A), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (1..5).forEach { grp ->
+                val sel = settings.vehicleTollGroup == grp
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(if (sel) Color(0xFFD97706) else Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                        .border(1.dp, if (sel) Color(0xFFFBBF24) else Color(0xFF334155), RoundedCornerShape(8.dp))
+                        .clickable { cb.onUpdateSettings(settings.copy(vehicleTollGroup = grp)) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Nhóm $grp", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
     SettingsSwitchRow("🚫 Tránh đường cao tốc", settings.avoidMotorways) {
         cb.onUpdateSettings(settings.copy(avoidMotorways = !settings.avoidMotorways))

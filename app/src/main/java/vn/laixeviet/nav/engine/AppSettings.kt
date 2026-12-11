@@ -91,6 +91,7 @@ data class AppSettings(
     val avoidTolls: Boolean = false,
     val avoidMotorways: Boolean = false,
     val defaultNavZoom: Float = 16.0f,
+    val vehicleTollGroup: Int = 1,
     // AI & GPS (Cài đặt khác)
     val aiGpsLatencyReduction: Boolean = true,
     val aiGpsDenoise: Boolean = true,
@@ -99,6 +100,7 @@ data class AppSettings(
     val showFloatingAiBubble: Boolean = true,
     val wakeWordEnabled: Boolean = false,
     val wakeWordPhrase: String = "Chào Lái Xe",
+    val geminiApiKey: String = "",
     // Android Auto & Lớp phụ
     val allowAndroidAuto: Boolean = true,
     val allowAppleCarPlay: Boolean = true,
@@ -144,6 +146,7 @@ object SettingsStore {
             avoidTolls = p.getBoolean("avoidTolls", def.avoidTolls),
             avoidMotorways = p.getBoolean("avoidMotorways", def.avoidMotorways),
             defaultNavZoom = p.getFloat("defaultNavZoom", def.defaultNavZoom),
+            vehicleTollGroup = p.getInt("vehicleTollGroup", def.vehicleTollGroup).coerceIn(1, 5),
             aiGpsLatencyReduction = p.getBoolean("aiGpsLatencyReduction", def.aiGpsLatencyReduction),
             aiGpsDenoise = p.getBoolean("aiGpsDenoise", def.aiGpsDenoise),
             gpsSpeedOffsetKmh = p.getInt("gpsSpeedOffsetKmh", def.gpsSpeedOffsetKmh),
@@ -151,6 +154,7 @@ object SettingsStore {
             showFloatingAiBubble = p.getBoolean("showFloatingAiBubble", def.showFloatingAiBubble),
             wakeWordEnabled = p.getBoolean("wakeWordEnabled", def.wakeWordEnabled),
             wakeWordPhrase = p.getString("wakeWordPhrase", def.wakeWordPhrase) ?: def.wakeWordPhrase,
+            geminiApiKey = p.getString("geminiApiKey", def.geminiApiKey) ?: def.geminiApiKey,
             allowAndroidAuto = p.getBoolean("allowAndroidAuto", def.allowAndroidAuto),
             allowAppleCarPlay = p.getBoolean("allowAppleCarPlay", def.allowAppleCarPlay),
             alertSideRight = p.getBoolean("alertSideRight", def.alertSideRight),
@@ -193,6 +197,7 @@ object SettingsStore {
             putBoolean("avoidTolls", settings.avoidTolls)
             putBoolean("avoidMotorways", settings.avoidMotorways)
             putFloat("defaultNavZoom", settings.defaultNavZoom)
+            putInt("vehicleTollGroup", settings.vehicleTollGroup.coerceIn(1, 5))
             putBoolean("aiGpsLatencyReduction", settings.aiGpsLatencyReduction)
             putBoolean("aiGpsDenoise", settings.aiGpsDenoise)
             putInt("gpsSpeedOffsetKmh", settings.gpsSpeedOffsetKmh)
@@ -200,6 +205,7 @@ object SettingsStore {
             putBoolean("showFloatingAiBubble", settings.showFloatingAiBubble)
             putBoolean("wakeWordEnabled", settings.wakeWordEnabled)
             putString("wakeWordPhrase", settings.wakeWordPhrase)
+            putString("geminiApiKey", settings.geminiApiKey)
             putBoolean("allowAndroidAuto", settings.allowAndroidAuto)
             putBoolean("allowAppleCarPlay", settings.allowAppleCarPlay)
             putBoolean("alertSideRight", settings.alertSideRight)

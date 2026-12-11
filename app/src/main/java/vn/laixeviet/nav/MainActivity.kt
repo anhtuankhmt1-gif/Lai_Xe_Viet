@@ -4,6 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -263,6 +267,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var targetGpsLon by remember { mutableDoubleStateOf(defaultLon) }
             var targetGpsBearing by remember { mutableDoubleStateOf(0.0) }
             var lastGpsFixMs by remember { mutableLongStateOf(0L) }
+            var lastMovingSpeedKmh by remember { mutableIntStateOf(0) }
+            var imuHeadingDeg by remember { mutableFloatStateOf(-1f) }
             var isGpsSignalLost by remember { mutableStateOf(false) }
             var manualZoomUntilMs by remember { mutableLongStateOf(0L) }
             var speedKmh by remember { mutableIntStateOf(0) }
@@ -528,6 +534,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun handleAiCommandCandidates(candidates: List<String>) {
+                scope.launch {
                 val remDist = activeRoute?.let { r ->
                     val steps = r.steps
                     if (steps.isEmpty()) r.totalDistanceMeters
@@ -539,7 +546,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val roadNow = activeRoute?.steps?.getOrNull(currentStepIndex.coerceIn(0, (activeRoute?.steps?.lastIndex ?: 0).coerceAtLeast(0)))?.roadName
                     ?: liveRoadInfo?.roadName ?: "Đường bộ Việt Nam"
 
-                val cmd = VoiceAiAssistant.parseCandidatesAndRespond(
+                val cmd = VoiceAiAssistant.parseWithOptionalGemini(
                     candidates = candidates,
                     ctx = AiNavContext(
                         currentSpeedKmh = speedKmh,
@@ -551,7 +558,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         isNavigating = isNavigating,
                         nearestCamera = cameraAlerts.firstOrNull(),
                         nearestToll = nearestToll
-                    )
+                    ),
+                    apiKey = settings.geminiApiKey
                 )
                 when (cmd) {
                     is AiCommand.StopNavigation -> {
@@ -659,7 +667,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         aiReplyBanner = "Đang tìm ${cmd.label} gần đây..."
                         speakIfAllowed("Đang tìm ${cmd.label} gần bạn", false, "ai_poi")
                         scope.launch {
-                            val places = RoutingClient.searchNearbyCategory(cmd.amenityTag, cmd.label, carLat, carLon)
+                            val curRouteCoords = activeRoute?.coordinates
+                            val places = if (isNavigating && curRouteCoords != null && curRouteCoords.size >= 2) {
+                                RoutingClient.searchAlongRoute(cmd.amenityTag, cmd.label, curRouteCoords, carLat, carLon)
+                            } else {
+                                RoutingClient.searchNearbyCategory(cmd.amenityTag, cmd.label, carLat, carLon)
+                            }
                             val top = places.firstOrNull()
                             if (top == null) {
                                 aiReplyBanner = "Chưa tìm thấy ${cmd.label} gần đây."
@@ -714,6 +727,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -1186,7 +1200,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val gpsSpd = if (loc.hasSpeed()) ((loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh).coerceAtLeast(0) else 0
                     val routeForSnap = activeRoute
                     val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
-                        RoutingClient.snapToRoute(loc.latitude, loc.longitude, routeForSnap.coordinates)
+                        RoutingClient.snapToRoute(loc.latitude, loc.longitude, routeForSnap.coordinates, maxSnapMeters = 32.0, headingDeg = if (loc.hasBearing()) loc.bearing else carBearing.toFloat())
                     } else {
                         loc.latitude to loc.longitude
                     }
@@ -1195,6 +1209,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (gpsSpd < 3 && jumpMeters < 8.0 && hadInitialFix) {
                         return
                     }
+                    if (gpsSpd >= 10) lastMovingSpeedKmh = gpsSpd
                     targetGpsLat = snappedLat
                     targetGpsLon = snappedLon
                     if (jumpMeters > 150.0) {
@@ -1372,11 +1387,48 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            DisposableEffect(Unit) {
+                val sm = getSystemService(SensorManager::class.java)
+                val rotSensor = sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                val listener = object : SensorEventListener {
+                    private val rotMat = FloatArray(9)
+                    private val orient = FloatArray(3)
+                    override fun onSensorChanged(event: SensorEvent) {
+                        if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+                            SensorManager.getRotationMatrixFromVector(rotMat, event.values)
+                            SensorManager.getOrientation(rotMat, orient)
+                            val deg = ((Math.toDegrees(orient[0].toDouble()) + 360.0) % 360.0).toFloat()
+                            imuHeadingDeg = deg
+                        }
+                    }
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                }
+                if (sm != null && rotSensor != null) {
+                    sm.registerListener(listener, rotSensor, SensorManager.SENSOR_DELAY_NORMAL)
+                }
+                onDispose {
+                    sm?.unregisterListener(listener)
+                }
+            }
+
             LaunchedEffect(hasLocationPerm, isSimulating) {
                 if (isSimulating || !hasLocationPerm) return@LaunchedEffect
                 while (!isSimulating) {
-                    delay(4000L)
-                    if (lastGpsFixMs > 0L && System.currentTimeMillis() - lastGpsFixMs > 12_000L) {
+                    delay(1000L)
+                    val nowMs = System.currentTimeMillis()
+                    val elapsed = if (lastGpsFixMs > 0L) nowMs - lastGpsFixMs else 0L
+                    // Dead Reckoning (nội suy vị trí bằng vận tốc + IMU trong hầm khi tạm mất GPS)
+                    val drRoute = activeRoute
+                    if (isNavigating && drRoute != null && elapsed in 2_500L..22_000L && lastMovingSpeedKmh >= 10) {
+                        val stepMeters = (lastMovingSpeedKmh / 3.6) * 1.0
+                        val brgRad = Math.toRadians(if (imuHeadingDeg >= 0f) imuHeadingDeg.toDouble() else carBearing)
+                        val dLatDr = (stepMeters * kotlin.math.cos(brgRad)) / 111320.0
+                        val dLonDr = (stepMeters * kotlin.math.sin(brgRad)) / (111320.0 * kotlin.math.cos(Math.toRadians(targetGpsLat)).coerceAtLeast(0.2))
+                        val (snLat, snLon) = RoutingClient.snapToRoute(targetGpsLat + dLatDr, targetGpsLon + dLonDr, drRoute.coordinates, maxSnapMeters = 45.0)
+                        targetGpsLat = snLat
+                        targetGpsLon = snLon
+                    }
+                    if (lastGpsFixMs > 0L && elapsed > 12_000L) {
                         if (!isGpsSignalLost) {
                             isGpsSignalLost = true
                             aiReplyBanner = "📡 Mất tín hiệu GPS! Đang chờ định vị lại..."
@@ -1784,10 +1836,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             val turnText = currentStep?.instruction ?: "Đi thẳng theo tuyến đường"
-            val stepDistText = if (currentStep != null) {
-                val d = RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
-                if (d >= 1000) String.format("Còn %.1f km", d / 1000.0) else "Còn $d m"
+            val nextManeuverDistMeters = if (currentStep != null) {
+                RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
+            } else -1
+            val stepDistText = if (nextManeuverDistMeters >= 0) {
+                if (nextManeuverDistMeters >= 1000) String.format("Còn %.1f km", nextManeuverDistMeters / 1000.0) else "Còn $nextManeuverDistMeters m"
             } else if (isFollowGps) "Đang bám vị trí GPS" else "Đang xem bản đồ tự do"
+            val (estTollCount, estTollVnd) = remember(activeRoute, settings.vehicleTollGroup) {
+                val coords = activeRoute?.coordinates
+                if (coords != null && coords.size >= 2) RoutingClient.estimateRouteTolls(coords, settings.vehicleTollGroup)
+                else 0 to 0
+            }
 
             Box(modifier = Modifier.fillMaxSize()) {
                 AndroidView(
@@ -1917,7 +1976,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         isPaused = isPaused,
                         simAutoSpeed = simAutoSpeed,
                         vehicleBitmap = currentVehicleBitmap,
-                        pendingCommunityPoint = pendingCommunityPoint
+                        pendingCommunityPoint = pendingCommunityPoint,
+                        estimatedTollCount = estTollCount,
+                        estimatedTollVnd = estTollVnd,
+                        nextManeuverDistanceMeters = nextManeuverDistMeters
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
