@@ -749,7 +749,7 @@ private fun CockpitTopHud(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(inc.emoji, fontSize = 15.sp)
-                                Text("${inc.label} · ${dist}m", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("${inc.type} · ${dist}m", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }
