@@ -63,6 +63,8 @@ data class TollBooth(
 )
 
 object RoutingClient {
+    private val searchCache = java.util.concurrent.ConcurrentHashMap<String, List<SearchPlace>>()
+    private val routeCache = java.util.concurrent.ConcurrentHashMap<String, List<NavRoute>>()
     fun snapToRoute(
         lat: Double,
         lon: Double,
@@ -274,18 +276,20 @@ object RoutingClient {
         val localMatches = localVietnamCatalog.filter {
             stripAccents(it.name).contains(qNorm) || stripAccents(it.subtitle).contains(qNorm)
         }
+        val cacheKey = "${qNorm}_${(nearLat * 20).toInt()}_${(nearLon * 20).toInt()}"
+        searchCache[cacheKey]?.let { return@withContext it }
 
         val encoded = URLEncoder.encode(q, "UTF-8")
         val onlineResults = coroutineScope {
             val photonJob = async {
                 val list = mutableListOf<SearchPlace>()
                 runCatching {
-                    val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&bbox=102.14,8.18,114.50,23.39&limit=12")
+                    val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&bbox=102.14,8.18,114.50,23.39&limit=12")
                     val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
-                        setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (Android)")
-                        connectTimeout = 4500
-                        readTimeout = 5000
+                        setRequestProperty("User-Agent", "LaiXeVietNav/2.18 (Android)")
+                        connectTimeout = 2500
+                        readTimeout = 3000
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
@@ -320,8 +324,8 @@ object RoutingClient {
                     val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (contact@laixeviet.vn)")
-                        connectTimeout = 4500
-                        readTimeout = 5000
+                        connectTimeout = 2500
+                        readTimeout = 3000
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val arr = JSONArray(body)
@@ -342,9 +346,25 @@ object RoutingClient {
             photonJob.await() + nomJob.await()
         }
 
-        (localMatches + onlineResults)
+        val ranked = (localMatches + onlineResults)
             .distinctBy { "${stripAccents(it.name)}_${(it.lat * 100).toInt()}_${(it.lon * 100).toInt()}" }
+            .sortedBy { place ->
+                val pNorm = stripAccents(place.name)
+                val matchBonus = when {
+                    pNorm == qNorm -> -500.0
+                    pNorm.startsWith(qNorm) -> -200.0
+                    pNorm.contains(qNorm) -> -80.0
+                    else -> 0.0
+                }
+                val distKm = haversineMeters(nearLat, nearLon, place.lat, place.lon) / 1000.0
+                matchBonus + distKm * 0.25
+            }
             .take(12)
+        if (ranked.isNotEmpty()) {
+            if (searchCache.size > 40) searchCache.clear()
+            searchCache[cacheKey] = ranked
+        }
+        ranked
     }
 
     private fun parseOsrmResponse(body: String, destName: String, toLat: Double, toLon: Double): List<NavRoute> {
@@ -516,8 +536,8 @@ object RoutingClient {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "LaiXeVietNav/1.5")
-                connectTimeout = 4500
-                readTimeout = 6000
+                connectTimeout = 2800
+                readTimeout = 4200
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -536,6 +556,8 @@ object RoutingClient {
         isMotorbike: Boolean = false,
         isHeavyTruck: Boolean = false
     ): List<NavRoute> = withContext(Dispatchers.IO) {
+        val rKey = "${(fromLat * 500).toInt()}_${(fromLon * 500).toInt()}_${(toLat * 500).toInt()}_${(toLon * 500).toInt()}_${avoidTolls}_${avoidMotorways}_${isMotorbike}_${isHeavyTruck}"
+        routeCache[rKey]?.let { return@withContext it }
         val excludes = buildList {
             if (avoidTolls) add("toll")
             if (avoidMotorways) add("motorway")
@@ -592,7 +614,10 @@ object RoutingClient {
                         }
                     }
                 }
-                return@withContext rankAndLabelRoutes(res, avoidTolls, avoidMotorways, isMotorbike, isHeavyTruck)
+                val finalRoutes = rankAndLabelRoutes(res, avoidTolls, avoidMotorways, isMotorbike, isHeavyTruck)
+                if (routeCache.size > 20) routeCache.clear()
+                routeCache[rKey] = finalRoutes
+                return@withContext finalRoutes
             }
         }
 

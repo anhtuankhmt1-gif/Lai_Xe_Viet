@@ -65,6 +65,13 @@ object LearnedSafetyStore {
         return point
     }
 
+    fun saveExternalPoint(context: Context, point: SafetyPoint) {
+        val existing = loadAll(context).toMutableList()
+        if (existing.any { it.id == point.id }) return
+        existing.add(0, point)
+        saveList(context, existing.take(400))
+    }
+
     fun clearAll(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()

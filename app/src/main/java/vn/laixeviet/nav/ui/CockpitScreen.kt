@@ -4,7 +4,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import android.content.Intent
 import android.net.Uri
@@ -136,7 +141,8 @@ data class CockpitUiState(
     val isRouteOverview: Boolean = false,
     val isPaused: Boolean = false,
     val simAutoSpeed: Boolean = true,
-    val vehicleBitmap: android.graphics.Bitmap? = null
+    val vehicleBitmap: android.graphics.Bitmap? = null,
+    val pendingCommunityPoint: SafetyPoint? = null
 )
 
 class CockpitCallbacks(
@@ -185,7 +191,9 @@ class CockpitCallbacks(
     val onPauseNavigationMode: () -> Unit = {},
     val onResumeNavigationMode: () -> Unit = {},
     val onRouteDetailsVisibilityChanged: (Boolean) -> Unit = {},
-    val onEnableSimAutoSpeed: () -> Unit = {}
+    val onEnableSimAutoSpeed: () -> Unit = {},
+    val onAcceptCommunityPoint: () -> Unit = {},
+    val onRejectCommunityPoint: () -> Unit = {}
 )
 
 data class LiveTrafficCamera(
@@ -245,6 +253,9 @@ fun CockpitOverlay(
     var showLiveCamSheet by remember { mutableStateOf(false) }
     var aiInputText by remember { mutableStateOf("") }
     var searchInputText by remember { mutableStateOf("") }
+    val density = LocalDensity.current
+    var rootWidthPx by remember { mutableFloatStateOf(1080f) }
+    var rootHeightPx by remember { mutableFloatStateOf(2200f) }
     var aiBtnOffsetX by remember { mutableFloatStateOf(0f) }
     var aiBtnOffsetY by remember { mutableFloatStateOf(0f) }
     var showSimSlider by remember(state.isSimulating) { mutableStateOf(false) }
@@ -274,6 +285,10 @@ fun CockpitOverlay(
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 8.dp)
+            .onSizeChanged { sz ->
+                if (sz.width > 0) rootWidthPx = sz.width.toFloat()
+                if (sz.height > 0) rootHeightPx = sz.height.toFloat()
+            }
     ) {
         if (!anyModalOpen) {
             Column(
@@ -350,17 +365,83 @@ fun CockpitOverlay(
                 )
             }
 
-            // Nút Trợ lý AI dạng biểu tượng kéo thả tự do
+            state.pendingCommunityPoint?.let { cpt ->
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 86.dp)
+                        .fillMaxWidth()
+                        .background(Color(0xF51E1B4B), RoundedCornerShape(16.dp))
+                        .border(1.5.dp, Color(0xFF818CF8), RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "🧠 Máy khác chia sẻ biển báo AI mới",
+                        color = Color(0xFFA5B4FC),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (cpt.speedLimitKmh > 0) "${cpt.title} (${cpt.speedLimitKmh} km/h)" else cpt.title,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(Color(0xFF059669), RoundedCornerShape(10.dp))
+                                .clickable { cb.onAcceptCommunityPoint() }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("✓ Đồng ý học", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(Color(0xFF334155), RoundedCornerShape(10.dp))
+                                .clickable { cb.onRejectCommunityPoint() }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("✕ Không đồng ý", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+
+            // Nút Trợ lý AI mặc định ngay trên nút Cài đặt, kéo thả tự do sát 2 mép trái/phải
+            val aiBtnSizePx = with(density) { 40.dp.toPx() }
+            val snapMarginPx = with(density) { 28.dp.toPx() }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(bottom = 124.dp)
-                    .offset { IntOffset(aiBtnOffsetX.roundToInt(), aiBtnOffsetY.roundToInt()) }
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
+                    .padding(bottom = 122.dp)
+                    .offset {
+                        val maxX = (rootWidthPx - aiBtnSizePx).coerceAtLeast(0f)
+                        IntOffset(aiBtnOffsetX.coerceIn(0f, maxX).roundToInt(), aiBtnOffsetY.roundToInt())
+                    }
+                    .pointerInput(rootWidthPx, rootHeightPx) {
+                        detectDragGestures(
+                            onDragEnd = {
+                                val maxX = (rootWidthPx - aiBtnSizePx).coerceAtLeast(0f)
+                                aiBtnOffsetX = when {
+                                    aiBtnOffsetX <= snapMarginPx -> 0f
+                                    aiBtnOffsetX >= maxX - snapMarginPx -> maxX
+                                    else -> aiBtnOffsetX.coerceIn(0f, maxX)
+                                }
+                            }
+                        ) { change, dragAmount ->
                             change.consume()
-                            aiBtnOffsetX += dragAmount.x
-                            aiBtnOffsetY += dragAmount.y
+                            val maxX = (rootWidthPx - aiBtnSizePx).coerceAtLeast(0f)
+                            aiBtnOffsetX = (aiBtnOffsetX + dragAmount.x).coerceIn(0f, maxX)
+                            val minY = -(rootHeightPx * 0.68f)
+                            val maxY = with(density) { 80.dp.toPx() }
+                            aiBtnOffsetY = (aiBtnOffsetY + dragAmount.y).coerceIn(minY, maxY)
                         }
                     }
                     .size(40.dp)
@@ -605,15 +686,10 @@ private fun CockpitTopHud(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .background(Color(0xFF047857), RoundedCornerShape(14.dp))
-                            .border(1.5.dp, Color(0xFF6EE7B7), RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(turnArrow, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black)
-                    }
+                    TrafficManeuverSignIcon(
+                        turnText = state.turnText,
+                        modifier = Modifier.size(54.dp)
+                    )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             state.nextStepDistText,
@@ -717,10 +793,16 @@ private fun CockpitTopHud(
             state.currentLanes
         } else if (state.isNavigating && activeRoute != null) {
             val tl = state.turnText.lowercase()
+            val rn = state.currentRoadName.lowercase()
+            val isMultiLane = "cao tốc" in rn || "đại lộ" in rn || "quốc lộ" in rn || "vành đai" in rn
             when {
-                "trái" in tl -> listOf(LaneInfo(listOf("left"), true), LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false))
-                "phải" in tl -> listOf(LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false), LaneInfo(listOf("right"), true))
-                else -> emptyList()
+                "quay đầu" in tl -> listOf(LaneInfo(listOf("uturn"), true), LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false))
+                "ngoặt trái" in tl || "rẽ trái" in tl -> listOf(LaneInfo(listOf("left"), true), LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false))
+                "chếch" in tl && "trái" in tl -> listOf(LaneInfo(listOf("slight left"), true), LaneInfo(listOf("straight"), false))
+                "ngoặt phải" in tl || "rẽ phải" in tl -> listOf(LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false), LaneInfo(listOf("right"), true))
+                "chếch" in tl && "phải" in tl -> listOf(LaneInfo(listOf("straight"), false), LaneInfo(listOf("slight right"), true))
+                isMultiLane -> listOf(LaneInfo(listOf("straight"), true), LaneInfo(listOf("straight"), true), LaneInfo(listOf("straight", "right"), false))
+                else -> listOf(LaneInfo(listOf("straight"), true), LaneInfo(listOf("straight", "right"), false))
             }
         } else emptyList()
         if (effectiveLanes.isNotEmpty()) {
@@ -729,12 +811,12 @@ private fun CockpitTopHud(
                     .align(Alignment.CenterHorizontally)
                     .background(Color(0xEE0F172A), RoundedCornerShape(12.dp))
                     .border(1.dp, Color(0xFF10B981), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Làn đường:", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                effectiveLanes.forEach { lane ->
+                Text("Làn hiện tại:", color = Color(0xFF6EE7B7), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                effectiveLanes.forEachIndexed { idx, lane ->
                     val ind = lane.indications.firstOrNull() ?: "straight"
                     val arrow = when {
                         ind.contains("uturn") -> "↺"
@@ -744,19 +826,31 @@ private fun CockpitTopHud(
                         ind.contains("right") -> "↱"
                         else -> "↑"
                     }
-                    Box(
+                    Column(
                         modifier = Modifier
                             .background(
                                 if (lane.valid) Color(0xFF059669) else Color(0xFF1E293B),
                                 RoundedCornerShape(8.dp)
                             )
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .border(
+                                width = if (lane.valid) 1.5.dp else 1.dp,
+                                color = if (lane.valid) Color(0xFF6EE7B7) else Color(0xFF334155),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             arrow,
                             color = if (lane.valid) Color.White else Color(0xFF64748B),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            if (lane.valid) "L${idx + 1}" else "·",
+                            color = if (lane.valid) Color(0xFFA7F3D0) else Color(0xFF475569),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -1137,45 +1231,7 @@ private fun CockpitBottomArea(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
 
-        // Hàng nút góc đồng bộ 40.dp: Cài đặt bên trái; HUD xếp dọc phía trên Báo cáo bên phải
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(Color(0xF00F172A), CircleShape)
-                    .border(1.dp, Color(0xFF334155), CircleShape)
-                    .clickable { onOpenSettingsSheet() },
-                contentAlignment = Alignment.Center
-            ) { Text("☰", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.End
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(Color(0xF00F172A), CircleShape)
-                        .border(1.dp, Color(0xFF334155), CircleShape)
-                        .clickable { cb.onToggleHud() },
-                    contentAlignment = Alignment.Center
-                ) { Text("HUD", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold) }
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(Color(0xF0B45309), CircleShape)
-                        .border(1.dp, Color(0xFFFBBF24), CircleShape)
-                        .clickable { onOpenReportSheet() },
-                    contentAlignment = Alignment.Center
-                ) { Text("⚠️", fontSize = 16.sp) }
-            }
-        }
-
-        // Vị trí điểm đến / ghim đặt ở DƯỚI CÙNG
+        // Vị trí điểm đến / ghim đặt phía trên thanh lộ trình
         state.pinnedLocation?.let { pin ->
             Row(
                 modifier = Modifier
@@ -1208,22 +1264,50 @@ private fun CockpitBottomArea(
             }
         }
 
-        if (state.isFollowGps && !state.isNorthUp && !state.isRouteOverview && state.vehicleBitmap != null) {
-            val vHeightDp = when (state.settings.vehicleIconSize) {
-                VehicleIconSize.SMALL -> 46.dp
-                VehicleIconSize.MEDIUM -> 58.dp
-                VehicleIconSize.LARGE -> 70.dp
-                VehicleIconSize.XLARGE -> 84.dp
-            }
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.BottomCenter
-            ) {
+        // Box chung giữ Cài đặt, HUD, Báo cáo cố định sát thanh lộ trình ngay cả khi ghim xe 3D
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (state.isFollowGps && !state.isNorthUp && !state.isRouteOverview && state.vehicleBitmap != null) {
+                val vHeightDp = (74f * state.settings.vehicleIconScale).dp
                 Image(
                     bitmap = state.vehicleBitmap.asImageBitmap(),
                     contentDescription = "Phương tiện",
-                    modifier = Modifier.height(vHeightDp)
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .height(vHeightDp)
                 )
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .size(40.dp)
+                    .background(Color(0xF00F172A), CircleShape)
+                    .border(1.dp, Color(0xFF334155), CircleShape)
+                    .clickable { onOpenSettingsSheet() },
+                contentAlignment = Alignment.Center
+            ) { Text("☰", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(Color(0xF00F172A), CircleShape)
+                        .border(1.dp, Color(0xFF334155), CircleShape)
+                        .clickable { cb.onToggleHud() },
+                    contentAlignment = Alignment.Center
+                ) { Text("HUD", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold) }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(Color(0xF0B45309), CircleShape)
+                        .border(1.dp, Color(0xFFFBBF24), CircleShape)
+                        .clickable { onOpenReportSheet() },
+                    contentAlignment = Alignment.Center
+                ) { Text("⚠️", fontSize = 16.sp) }
             }
         }
 
@@ -1272,17 +1356,17 @@ private fun CockpitBottomArea(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xF20F172A), RoundedCornerShape(16.dp))
-                    .border(1.5.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .background(Color(0xF20F172A), RoundedCornerShape(18.dp))
+                    .border(1.5.dp, Color(0xFF334155), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         activeRoute.destinationName,
                         color = Color.White,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1290,8 +1374,15 @@ private fun CockpitBottomArea(
                     Text(
                         String.format("%s · %.1f km · Đến %s", durStr, km, etaStr),
                         color = if (state.isNavigating) Color(0xFF34D399) else Color(0xFFFBBF24),
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "🛣️ ${state.currentRoadName} · Giới hạn ${state.speedLimitKmh} km/h",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1342,17 +1433,16 @@ private fun CockpitBottomArea(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xF20F172A), RoundedCornerShape(16.dp))
-                    .border(1.5.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .background(Color(0xF20F172A), RoundedCornerShape(18.dp))
+                    .border(1.5.dp, Color(0xFF334155), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("🛣️ Thanh lộ trình", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Chạm giữ trên bản đồ để ghim điểm đến", color = Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("🛣️ ${state.currentRoadName}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Giới hạn ${state.speedLimitKmh} km/h · Chạm giữ bản đồ để ghim điểm", color = Color(0xFF94A3B8), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-
             }
         }
         }
@@ -2198,6 +2288,12 @@ private fun SettingsModalSheet(
                     SettingsSwitchRow("🚸 Biển báo tốc độ & khu dân cư", settings.alertSpeedSigns) {
                         cb.onUpdateSettings(settings.copy(alertSpeedSigns = !settings.alertSpeedSigns))
                     }
+                    SettingsSwitchRow("🌐 Tự động đồng bộ AI sang máy khác", settings.autoSyncCommunitySigns) {
+                        cb.onUpdateSettings(settings.copy(autoSyncCommunitySigns = !settings.autoSyncCommunitySigns))
+                    }
+                    SettingsSwitchRow("✅ Hỏi Đồng ý / Không đồng ý khi học từ máy khác", settings.askBeforeLearningFromOthers) {
+                        cb.onUpdateSettings(settings.copy(askBeforeLearningFromOthers = !settings.askBeforeLearningFromOthers))
+                    }
                     SettingsSwitchRow("🚧 Thông báo trạm thu phí & giá vé", settings.showTollAlerts) {
                         cb.onUpdateSettings(settings.copy(showTollAlerts = !settings.showTollAlerts))
                     }
@@ -2461,7 +2557,19 @@ private fun SettingsNavTabContent(
         title = "Kích thước icon xe:",
         options = VehicleIconSize.entries.map { it to it.label },
         selected = settings.vehicleIconSize
-    ) { cb.onUpdateSettings(settings.copy(vehicleIconSize = it)) }
+    ) { cb.onUpdateSettings(settings.copy(vehicleIconSize = it, vehicleIconScale = it.scale)) }
+
+    Text(
+        text = String.format("Kéo chỉnh kích thước xe: %.2fx", settings.vehicleIconScale),
+        color = Color(0xFFCBD5E1),
+        fontSize = 12.sp
+    )
+    Slider(
+        value = settings.vehicleIconScale,
+        onValueChange = { cb.onUpdateSettings(settings.copy(vehicleIconScale = it)) },
+        valueRange = 0.7f..1.8f,
+        steps = 10
+    )
 
     OptionChipRow(
         title = "Đọc ngã rẽ tiếp theo:",
@@ -2770,5 +2878,129 @@ private fun SettingsSwitchRow(label: String, checked: Boolean, onToggle: () -> U
     ) {
         Text(label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = { onToggle() })
+    }
+}
+
+
+@Composable
+private fun TrafficManeuverSignIcon(
+    turnText: String,
+    modifier: Modifier = Modifier
+) {
+    val tl = turnText.lowercase()
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = (minOf(w, h) / 2f) - 2.dp.toPx()
+
+        // Biển chỉ dẫn hướng đi chuẩn QCVN 41:2019 (nền xanh dương, viền trắng)
+        drawCircle(color = Color.White, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
+        drawCircle(color = Color(0xFF0284C7), radius = r - 1.dp.toPx(), center = Offset(cx, cy))
+
+        val strokeW = w * 0.13f
+        val strokeStyle = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val arrowColor = Color.White
+
+        when {
+            "đích" in tl || "tới nơi" in tl -> {
+                drawCircle(color = Color(0xFF10B981), radius = r * 0.48f, center = Offset(cx, cy))
+                drawCircle(color = Color.White, radius = r * 0.22f, center = Offset(cx, cy))
+            }
+            "vòng xuyến" in tl || "bùng binh" in tl -> {
+                drawCircle(color = arrowColor, radius = r * 0.34f, center = Offset(cx, cy), style = strokeStyle)
+                val exit = Path().apply {
+                    moveTo(cx + r * 0.25f, cy - r * 0.25f)
+                    lineTo(cx + r * 0.56f, cy - r * 0.56f)
+                }
+                drawPath(exit, arrowColor, style = strokeStyle)
+            }
+            "quay đầu" in tl -> {
+                val p = Path().apply {
+                    moveTo(cx + r * 0.28f, cy + r * 0.52f)
+                    lineTo(cx + r * 0.28f, cy - r * 0.10f)
+                    quadraticTo(cx + r * 0.28f, cy - r * 0.45f, cx, cy - r * 0.45f)
+                    quadraticTo(cx - r * 0.28f, cy - r * 0.45f, cx - r * 0.28f, cy - r * 0.05f)
+                    lineTo(cx - r * 0.28f, cy + r * 0.38f)
+                }
+                drawPath(p, arrowColor, style = strokeStyle)
+                val head = Path().apply {
+                    moveTo(cx - r * 0.48f, cy + r * 0.18f)
+                    lineTo(cx - r * 0.28f, cy + r * 0.42f)
+                    lineTo(cx - r * 0.08f, cy + r * 0.18f)
+                }
+                drawPath(head, arrowColor, style = strokeStyle)
+            }
+            "chếch" in tl && "trái" in tl -> {
+                val shaft = Path().apply {
+                    moveTo(cx + r * 0.22f, cy + r * 0.52f)
+                    lineTo(cx + r * 0.22f, cy + r * 0.05f)
+                    lineTo(cx - r * 0.34f, cy - r * 0.42f)
+                }
+                drawPath(shaft, arrowColor, style = strokeStyle)
+                val head = Path().apply {
+                    moveTo(cx - r * 0.42f, cy - r * 0.14f)
+                    lineTo(cx - r * 0.38f, cy - r * 0.46f)
+                    lineTo(cx - r * 0.06f, cy - r * 0.42f)
+                }
+                drawPath(head, arrowColor, style = strokeStyle)
+            }
+            "chếch" in tl && "phải" in tl -> {
+                val shaft = Path().apply {
+                    moveTo(cx - r * 0.22f, cy + r * 0.52f)
+                    lineTo(cx - r * 0.22f, cy + r * 0.05f)
+                    lineTo(cx + r * 0.34f, cy - r * 0.42f)
+                }
+                drawPath(shaft, arrowColor, style = strokeStyle)
+                val head = Path().apply {
+                    moveTo(cx + r * 0.06f, cy - r * 0.42f)
+                    lineTo(cx + r * 0.38f, cy - r * 0.46f)
+                    lineTo(cx + r * 0.42f, cy - r * 0.14f)
+                }
+                drawPath(head, arrowColor, style = strokeStyle)
+            }
+            "trái" in tl -> {
+                val shaft = Path().apply {
+                    moveTo(cx + r * 0.22f, cy + r * 0.52f)
+                    lineTo(cx + r * 0.22f, cy - r * 0.08f)
+                    lineTo(cx - r * 0.42f, cy - r * 0.08f)
+                }
+                drawPath(shaft, arrowColor, style = strokeStyle)
+                val head = Path().apply {
+                    moveTo(cx - r * 0.20f, cy - r * 0.32f)
+                    lineTo(cx - r * 0.46f, cy - r * 0.08f)
+                    lineTo(cx - r * 0.20f, cy + r * 0.16f)
+                }
+                drawPath(head, arrowColor, style = strokeStyle)
+            }
+            "phải" in tl -> {
+                val shaft = Path().apply {
+                    moveTo(cx - r * 0.22f, cy + r * 0.52f)
+                    lineTo(cx - r * 0.22f, cy - r * 0.08f)
+                    lineTo(cx + r * 0.42f, cy - r * 0.08f)
+                }
+                drawPath(shaft, arrowColor, style = strokeStyle)
+                val head = Path().apply {
+                    moveTo(cx + r * 0.20f, cy - r * 0.32f)
+                    lineTo(cx + r * 0.46f, cy - r * 0.08f)
+                    lineTo(cx + r * 0.20f, cy + r * 0.16f)
+                }
+                drawPath(head, arrowColor, style = strokeStyle)
+            }
+            else -> {
+                val shaft = Path().apply {
+                    moveTo(cx, cy + r * 0.54f)
+                    lineTo(cx, cy - r * 0.46f)
+                }
+                drawPath(shaft, arrowColor, style = strokeStyle)
+                val head = Path().apply {
+                    moveTo(cx - r * 0.28f, cy - r * 0.18f)
+                    lineTo(cx, cy - r * 0.50f)
+                    lineTo(cx + r * 0.28f, cy - r * 0.18f)
+                }
+                drawPath(head, arrowColor, style = strokeStyle)
+            }
+        }
     }
 }

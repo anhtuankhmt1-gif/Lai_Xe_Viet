@@ -64,6 +64,7 @@ data class AppSettings(
     val vehicleIconStyle: VehicleIconStyle = VehicleIconStyle.CAR_BLUE,
     val vehicleColor: VehicleColor = VehicleColor.YELLOW,
     val vehicleIconSize: VehicleIconSize = VehicleIconSize.LARGE,
+    val vehicleIconScale: Float = 1.25f,
     val offlineModeEnabled: Boolean = false,
     val autoCacheRouteTiles: Boolean = true,
     // Cài đặt cảnh báo
@@ -77,6 +78,8 @@ data class AppSettings(
     val alertCamDenDo: Boolean = true,
     val alertCamGiaoThong: Boolean = true,
     val alertSpeedSigns: Boolean = true,
+    val autoSyncCommunitySigns: Boolean = true,
+    val askBeforeLearningFromOthers: Boolean = true,
     // Cài đặt dẫn đường
     val turnAnnounceMeters: Int = 50,
     val rerouteSensitivity: RerouteSensitivity = RerouteSensitivity.MEDIUM,
@@ -116,6 +119,7 @@ object SettingsStore {
             vehicleIconStyle = enumValueOrDefault(p.getString("vehicleIconStyle", null), def.vehicleIconStyle),
             vehicleColor = enumValueOrDefault(p.getString("vehicleColor", null), def.vehicleColor),
             vehicleIconSize = enumValueOrDefault(p.getString("vehicleIconSize", null), def.vehicleIconSize),
+            vehicleIconScale = p.getFloat("vehicleIconScale", def.vehicleIconScale),
             offlineModeEnabled = p.getBoolean("offlineModeEnabled", def.offlineModeEnabled),
             autoCacheRouteTiles = p.getBoolean("autoCacheRouteTiles", def.autoCacheRouteTiles),
             dingOnAlert = p.getBoolean("dingOnAlert", def.dingOnAlert),
@@ -128,6 +132,8 @@ object SettingsStore {
             alertCamDenDo = p.getBoolean("alertCamDenDo", def.alertCamDenDo),
             alertCamGiaoThong = p.getBoolean("alertCamGiaoThong", def.alertCamGiaoThong),
             alertSpeedSigns = p.getBoolean("alertSpeedSigns", def.alertSpeedSigns),
+            autoSyncCommunitySigns = p.getBoolean("autoSyncCommunitySigns", def.autoSyncCommunitySigns),
+            askBeforeLearningFromOthers = p.getBoolean("askBeforeLearningFromOthers", def.askBeforeLearningFromOthers),
             turnAnnounceMeters = p.getInt("turnAnnounceMeters", def.turnAnnounceMeters),
             rerouteSensitivity = enumValueOrDefault(p.getString("rerouteSensitivity", null), def.rerouteSensitivity),
             focusNavigationMode = p.getBoolean("focusNavigationMode", def.focusNavigationMode),
@@ -162,6 +168,7 @@ object SettingsStore {
             putString("vehicleIconStyle", settings.vehicleIconStyle.name)
             putString("vehicleColor", settings.vehicleColor.name)
             putString("vehicleIconSize", settings.vehicleIconSize.name)
+            putFloat("vehicleIconScale", settings.vehicleIconScale)
             putBoolean("offlineModeEnabled", settings.offlineModeEnabled)
             putBoolean("autoCacheRouteTiles", settings.autoCacheRouteTiles)
             putBoolean("dingOnAlert", settings.dingOnAlert)
@@ -174,6 +181,8 @@ object SettingsStore {
             putBoolean("alertCamDenDo", settings.alertCamDenDo)
             putBoolean("alertCamGiaoThong", settings.alertCamGiaoThong)
             putBoolean("alertSpeedSigns", settings.alertSpeedSigns)
+            putBoolean("autoSyncCommunitySigns", settings.autoSyncCommunitySigns)
+            putBoolean("askBeforeLearningFromOthers", settings.askBeforeLearningFromOthers)
             putInt("turnAnnounceMeters", settings.turnAnnounceMeters)
             putString("rerouteSensitivity", settings.rerouteSensitivity.name)
             putBoolean("focusNavigationMode", settings.focusNavigationMode)

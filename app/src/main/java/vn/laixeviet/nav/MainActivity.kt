@@ -327,6 +327,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var currentStepIndex by remember { mutableIntStateOf(0) }
             var learnedPoints by remember { mutableStateOf(LearnedSafetyStore.loadAll(this@MainActivity)) }
             var safetyPoints by remember { mutableStateOf((baseSafetyPoints + learnedPoints).distinctBy { it.id }) }
+            val communityQueue = remember { mutableStateListOf<SafetyPoint>() }
+            var pendingCommunityPoint by remember { mutableStateOf<SafetyPoint?>(null) }
             var searchResults by remember { mutableStateOf<List<SearchPlace>>(emptyList()) }
             var recentSearches by remember { mutableStateOf(OfflineRouteCache.loadRecentSearches(this@MainActivity)) }
             var incidents by remember {
@@ -925,6 +927,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 refreshOfflineRegions()
                 checkUpdate(silent = true)
             }
+            LaunchedEffect(settings.autoSyncCommunitySigns) {
+                if (!settings.autoSyncCommunitySigns) return@LaunchedEffect
+                while (settings.autoSyncCommunitySigns) {
+                    val incoming = CommunitySafetySync.fetchCommunityPoints(this@MainActivity)
+                    if (incoming.isNotEmpty()) {
+                        val fresh = incoming.filter { inc ->
+                            safetyPoints.none { ex ->
+                                ex.id == inc.id || (ex.category == inc.category && RoutingClient.haversineMeters(ex.lat, ex.lon, inc.lat, inc.lon) < 80.0)
+                            } && communityQueue.none { q -> q.id == inc.id }
+                        }
+                        if (fresh.isNotEmpty()) {
+                            if (!settings.askBeforeLearningFromOthers) {
+                                fresh.forEach { LearnedSafetyStore.saveExternalPoint(this@MainActivity, it) }
+                                learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                                safetyPoints = (safetyPoints + fresh).distinctBy { it.id }
+                                aiReplyBanner = "🌐 Đã tự động cập nhật ${fresh.size} biển báo mới từ máy khác."
+                            } else {
+                                communityQueue.addAll(fresh)
+                                if (pendingCommunityPoint == null) {
+                                    pendingCommunityPoint = communityQueue.firstOrNull()
+                                }
+                            }
+                        }
+                    }
+                    delay(60_000L)
+                }
+            }
             LaunchedEffect((carLat * 20).toInt(), (carLon * 20).toInt()) {
                 val movedMeters = if (lastOverpassLat == 0.0) 99999.0 else RoutingClient.haversineMeters(lastOverpassLat, lastOverpassLon, carLat, carLon)
                 if (movedMeters > 4500.0) {
@@ -1081,14 +1110,38 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            var activeSpokenAlertId by remember { mutableStateOf<String?>(null) }
+            var wasOverSpeed by remember { mutableStateOf(false) }
+
+            LaunchedEffect(speedKmh, speedLimit, settings.speedWarningMargin) {
+                val over = speedKmh > speedLimit + settings.speedWarningMargin
+                if (over) {
+                    wasOverSpeed = true
+                } else if (wasOverSpeed) {
+                    wasOverSpeed = false
+                    playAlertDing()
+                }
+            }
+
             LaunchedEffect(cameraAlerts, audioMode, settings.dingOnAlert) {
+                val prevId = activeSpokenAlertId
+                if (prevId != null) {
+                    val still = cameraAlerts.firstOrNull { it.point.id == prevId }
+                    if (still == null || still.distanceMeters <= 30) {
+                        activeSpokenAlertId = null
+                        playAlertDing()
+                    }
+                }
                 val first = cameraAlerts.firstOrNull()
                 if (first != null && first.distanceMeters <= 1000 && spokenAlertId != first.point.id) {
                     spokenAlertId = first.point.id
-                    playAlertDing()
                     val msg = buildConciseVoiceAlert(first.point)
-                    aiReplyBanner = "🚨 ${first.point.title} (${first.distanceMeters}m)"
-                    speakIfAllowed(msg, isAlert = true, utteranceId = "cam")
+                    if (msg != null) {
+                        activeSpokenAlertId = first.point.id
+                        playAlertDing()
+                        aiReplyBanner = "🚨 ${first.point.title} (${first.distanceMeters}m)"
+                        speakIfAllowed(msg, isAlert = true, utteranceId = "cam")
+                    }
                 }
             }
 
@@ -1097,7 +1150,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (tollPair.second <= 1200 && spokenTollId != tollPair.first.id) {
                     spokenTollId = tollPair.first.id
                     playAlertDing()
-                    speakIfAllowed("Phía trước có ${tollPair.first.name}", isAlert = true, utteranceId = "toll")
                 }
             }
 
@@ -1418,27 +1470,39 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, settings.vehicleIconSize, mapRef) {
+            LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, settings.vehicleIconSize, settings.vehicleIconScale, mapRef) {
                 mapRef?.getStyle { style ->
                     lastLockPerp = null
                 lastCarGeoLat = 0.0
                 lastCarGeoLon = 0.0
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                     style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
-                        PropertyFactory.iconSize(settings.vehicleIconSize.scale)
+                        PropertyFactory.iconSize(settings.vehicleIconScale)
                     )
                 }
             }
 
-            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, mapRef) {
+            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, isSimulating, (smoothLat * 250).toInt(), (smoothLon * 250).toInt(), speedKmh, mapRef) {
                 mapRef?.getStyle { style ->
                     style.getSourceAs<GeoJsonSource>("pin-source")?.setGeoJson(
                         if (pinnedLocation != null) buildFeatureCollection(listOf(pinnedLocation!!)) else emptyFeatureCollection()
                     )
 
                     val camPts = enabledSafetyPoints
+                    val rCoords = activeRoute?.coordinates.orEmpty()
+                    val isMovingOrNav = isNavigating || isSimulating || speedKmh >= 5
+                    val nearbySigns = if (!isMovingOrNav) {
+                        emptyList()
+                    } else {
+                        camPts.filter { pt ->
+                            if (pt.category != SafetyCategory.BIEN_BAO) return@filter false
+                            val dist = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon)
+                            if (dist > 1500.0) return@filter false
+                            rCoords.isEmpty() || RoutingClient.minDistanceToRouteSegmentsMeters(pt.lat, pt.lon, rCoords) <= 80.0
+                        }
+                    }
                     style.getSourceAs<GeoJsonSource>("bien-bao-src")?.setGeoJson(
-                        buildBienBaoFeatureCollection(camPts.filter { it.category == SafetyCategory.BIEN_BAO })
+                        buildBienBaoFeatureCollection(nearbySigns)
                     )
                     style.getSourceAs<GeoJsonSource>("cam-phat-nguoi-src")?.setGeoJson(
                         buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_PHAT_NGUOI }.map { it.lat to it.lon })
@@ -1627,7 +1691,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconRotationAlignment(if (isFollowGps && !isNorthUp) "viewport" else "map"),
                     PropertyFactory.iconPitchAlignment("viewport"),
                     PropertyFactory.iconRotate(if (isFollowGps && !isNorthUp) 0f else carBearing.toFloat()),
-                    PropertyFactory.iconSize(settings.vehicleIconSize.scale)
+                    PropertyFactory.iconSize(settings.vehicleIconScale)
                 ))
             }
 
@@ -1791,7 +1855,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         isRouteOverview = isRouteOverview,
                         isPaused = isPaused,
                         simAutoSpeed = simAutoSpeed,
-                        vehicleBitmap = currentVehicleBitmap
+                        vehicleBitmap = currentVehicleBitmap,
+                        pendingCommunityPoint = pendingCommunityPoint
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -2109,8 +2174,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         )
                         learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
                         safetyPoints = (safetyPoints + learned).distinctBy { it.id }
-                        aiReplyBanner = "🧠 AI đã tự học: $title (${speedLimitKmh} km/h)"
+                        aiReplyBanner = "🧠 AI đã học & chia sẻ: $title (${speedLimitKmh} km/h)"
                         speakIfAllowed("AI đã học $title tại vị trí này", false, "ai_learn")
+                        if (settings.autoSyncCommunitySigns) {
+                            scope.launch {
+                                CommunitySafetySync.publishLearnedPoint(this@MainActivity, learned)
+                            }
+                        }
+                    },
+                        onAcceptCommunityPoint = {
+                        val pt = pendingCommunityPoint
+                        if (pt != null) {
+                            LearnedSafetyStore.saveExternalPoint(this@MainActivity, pt)
+                            learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                            safetyPoints = (safetyPoints + pt).distinctBy { it.id }
+                            communityQueue.removeAll { it.id == pt.id }
+                            pendingCommunityPoint = communityQueue.firstOrNull()
+                            aiReplyBanner = "✅ Đã đồng ý học: ${pt.title}"
+                        }
+                    },
+                        onRejectCommunityPoint = {
+                        val pt = pendingCommunityPoint
+                        if (pt != null) {
+                            CommunitySafetySync.markRejected(this@MainActivity, pt.id)
+                            communityQueue.removeAll { it.id == pt.id }
+                            pendingCommunityPoint = communityQueue.firstOrNull()
+                            aiReplyBanner = "✕ Đã bỏ qua biển báo từ máy khác."
+                        }
                     },
                         onClearLearnedPoints = {
                         LearnedSafetyStore.clearAll(this@MainActivity)
@@ -2172,25 +2262,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun buildConciseVoiceAlert(pt: SafetyPoint): String {
+    private fun buildConciseVoiceAlert(pt: SafetyPoint): String? {
         val t = pt.title.lowercase()
         return when (pt.category) {
             SafetyCategory.CAMERA_PHAT_NGUOI -> "Phía trước có camera phạt nguội"
-            SafetyCategory.CAMERA_TOC_DO -> if (pt.speedLimitKmh > 0)
-                "Phía trước có camera tốc độ, giới hạn ${pt.speedLimitKmh} ki lô mét trên giờ"
-            else "Phía trước có camera tốc độ"
-            SafetyCategory.CAMERA_DEN_DO -> "Phía trước có đèn xanh đỏ"
             SafetyCategory.CAMERA_GIAO_THONG -> "Phía trước có camera giao thông"
+            SafetyCategory.CAMERA_TOC_DO -> if ("thường xuyên" in t || "bắn tốc độ" in t) {
+                "Khu vực thường xuyên bắn tốc độ"
+            } else {
+                "Phía trước có camera theo dõi tốc độ"
+            }
+            SafetyCategory.CAMERA_DEN_DO -> "Phía trước có camera theo dõi vượt đèn đỏ"
             SafetyCategory.BIEN_BAO -> when {
-                "đo khoảng cách" in t -> "Sắp đến đoạn đường đo khoảng cách an toàn, giữ cự ly theo quy định"
-                "hết" in t && "dân cư" in t -> "Sắp hết khu dân cư"
-                "dân cư" in t -> "Sắp vào khu dân cư"
-                "đường cấm" in t || "cấm ô tô" in t -> "Phía trước có đường cấm"
-                "đường sắt" in t -> "Phía trước có giao cắt đường sắt"
-                "cấm vượt" in t -> "Phía trước có biển cấm vượt"
-                "nguy hiểm" in t || "dốc" in t || "cua" in t -> "Phía trước có đoạn đường nguy hiểm"
-                pt.speedLimitKmh > 0 -> "Phía trước giới hạn ${pt.speedLimitKmh} ki lô mét trên giờ"
-                else -> "Phía trước có ${pt.title}"
+                "hết" in t && "dân cư" in t -> "Hết khu dân cư"
+                "bắt đầu" in t && "dân cư" in t -> "Bắt đầu vào khu dân cư"
+                "dân cư" in t -> "Gần đến khu vực dân cư"
+                else -> null
             }
         }
     }
