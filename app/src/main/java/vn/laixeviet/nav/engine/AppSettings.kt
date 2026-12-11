@@ -87,6 +87,7 @@ data class AppSettings(
     val showRestStops: Boolean = true,
     val avoidTolls: Boolean = false,
     val avoidMotorways: Boolean = false,
+    val defaultNavZoom: Float = 16.0f,
     // AI & GPS (Cài đặt khác)
     val aiGpsLatencyReduction: Boolean = true,
     val aiGpsDenoise: Boolean = true,
@@ -136,6 +137,7 @@ object SettingsStore {
             showRestStops = p.getBoolean("showRestStops", def.showRestStops),
             avoidTolls = p.getBoolean("avoidTolls", def.avoidTolls),
             avoidMotorways = p.getBoolean("avoidMotorways", def.avoidMotorways),
+            defaultNavZoom = p.getFloat("defaultNavZoom", def.defaultNavZoom),
             aiGpsLatencyReduction = p.getBoolean("aiGpsLatencyReduction", def.aiGpsLatencyReduction),
             aiGpsDenoise = p.getBoolean("aiGpsDenoise", def.aiGpsDenoise),
             gpsSpeedOffsetKmh = p.getInt("gpsSpeedOffsetKmh", def.gpsSpeedOffsetKmh),
@@ -181,6 +183,7 @@ object SettingsStore {
             putBoolean("showRestStops", settings.showRestStops)
             putBoolean("avoidTolls", settings.avoidTolls)
             putBoolean("avoidMotorways", settings.avoidMotorways)
+            putFloat("defaultNavZoom", settings.defaultNavZoom)
             putBoolean("aiGpsLatencyReduction", settings.aiGpsLatencyReduction)
             putBoolean("aiGpsDenoise", settings.aiGpsDenoise)
             putInt("gpsSpeedOffsetKmh", settings.gpsSpeedOffsetKmh)

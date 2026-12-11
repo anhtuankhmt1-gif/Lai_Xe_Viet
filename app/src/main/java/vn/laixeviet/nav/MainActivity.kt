@@ -271,6 +271,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var activeSignOverrideLimit by remember { mutableStateOf<Int?>(null) }
             val initialSaved = remember { SettingsStore.load(this@MainActivity) }
             var settings by remember { mutableStateOf(initialSaved.first) }
+            val currentVehicleBitmap = remember(settings.vehicleIconStyle, settings.vehicleColor) {
+                buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor)
+            }
             var latestRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
             var updateStatusText by remember { mutableStateOf<String?>(null) }
             var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -281,7 +284,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var isPaused by remember { mutableStateOf(false) }
             var wasSimulatingBeforePause by remember { mutableStateOf(false) }
             var isSimulating by remember { mutableStateOf(false) }
-            var simSpeedKmh by remember { mutableIntStateOf(58) }
+            var simAutoSpeed by remember { mutableStateOf(true) }
+            var simSpeedKmh by remember { mutableIntStateOf(50) }
             var simIndex by remember { mutableIntStateOf(0) }
             var isFollowGps by remember { mutableStateOf(true) }
             var isNorthUp by remember { mutableStateOf(false) }
@@ -460,7 +464,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 isNorthUp = false
                 isRouteOverview = false
                 manualZoomUntilMs = 0L
-                val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
+                val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
                 mapZoomLevel = targetZ
                 val camBearing = carBearing
                 mapRef?.animateCamera(
@@ -792,16 +796,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             var lastOverpassLat by remember { mutableDoubleStateOf(0.0) }
             var lastOverpassLon by remember { mutableDoubleStateOf(0.0) }
+            var mapViewportLat by remember { mutableDoubleStateOf(11.5964) }
+            var mapViewportLon by remember { mutableDoubleStateOf(108.9736) }
             LaunchedEffect(Unit) {
                 refreshOfflineRegions()
                 checkUpdate(silent = true)
             }
             LaunchedEffect((carLat * 20).toInt(), (carLon * 20).toInt()) {
                 val movedMeters = if (lastOverpassLat == 0.0) 99999.0 else RoutingClient.haversineMeters(lastOverpassLat, lastOverpassLon, carLat, carLon)
-                if (movedMeters > 5000.0) {
+                if (movedMeters > 4500.0) {
                     lastOverpassLat = carLat
                     lastOverpassLon = carLon
                     val osmPoints = RoutingClient.fetchOverpassSafetyPoints(carLat, carLon)
+                    if (osmPoints.isNotEmpty()) safetyPoints = (safetyPoints + osmPoints).distinctBy { it.id }
+                }
+            }
+            LaunchedEffect((mapViewportLat * 25).toInt(), (mapViewportLon * 25).toInt()) {
+                kotlinx.coroutines.delay(550L)
+                val movedMeters = if (lastOverpassLat == 0.0) 99999.0 else RoutingClient.haversineMeters(lastOverpassLat, lastOverpassLon, mapViewportLat, mapViewportLon)
+                if (movedMeters > 4500.0) {
+                    lastOverpassLat = mapViewportLat
+                    lastOverpassLon = mapViewportLon
+                    val osmPoints = RoutingClient.fetchOverpassSafetyPoints(mapViewportLat, mapViewportLon)
                     if (osmPoints.isNotEmpty()) safetyPoints = (safetyPoints + osmPoints).distinctBy { it.id }
                 }
             }
@@ -873,9 +889,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             var lastRoadQueryLat by remember { mutableDoubleStateOf(0.0) }
             var lastRoadQueryLon by remember { mutableDoubleStateOf(0.0) }
-            LaunchedEffect((carLat * 500).toInt(), (carLon * 500).toInt()) {
+            LaunchedEffect((carLat * 800).toInt(), (carLon * 800).toInt()) {
                 val d = if (lastRoadQueryLat == 0.0) 9999.0 else RoutingClient.haversineMeters(lastRoadQueryLat, lastRoadQueryLon, carLat, carLon)
-                if (d >= 180.0) {
+                if (d >= 90.0) {
                     lastRoadQueryLat = carLat
                     lastRoadQueryLon = carLon
                     val info = RoutingClient.fetchCurrentRoadInfo(carLat, carLon)
@@ -911,7 +927,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     currentStep != null -> currentStep.speedLimitKmh
                     else -> 50
                 }
-                speedLimit = (baseLimit + settings.vehicleType.speedOffsetKmh).coerceIn(30, 120)
+                speedLimit = (baseLimit + settings.vehicleType.speedOffsetKmh).coerceIn(20, 120)
             }
 
             LaunchedEffect(speedKmh, speedLimit, cameraAlerts, upcomingSpeedSign, settings.speedWarningMargin) {
@@ -1070,29 +1086,35 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             fun syncCarAndCamera(lat: Double, lon: Double, bearing: Double, follow: Boolean) {
                 val map = mapRef ?: return
+                val useComposeCar = follow && !isNorthUp && !isRouteOverview
                 map.style?.let { st ->
-                    if (kotlin.math.abs(lat - lastCarGeoLat) > 1e-7 || kotlin.math.abs(lon - lastCarGeoLon) > 1e-7) {
-                        lastCarGeoLat = lat
-                        lastCarGeoLon = lon
-                        st.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
-                            buildFeatureCollection(listOf(lat to lon))
+                    if (lastLockPerp != useComposeCar) {
+                        lastLockPerp = useComposeCar
+                        val vis = if (useComposeCar) Property.NONE else Property.VISIBLE
+                        st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                            PropertyFactory.visibility(vis),
+                            PropertyFactory.iconAnchor("center"),
+                            PropertyFactory.iconRotationAlignment("map")
+                        )
+                        st.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(
+                            PropertyFactory.visibility(vis)
                         )
                     }
-                    val lockPerp = follow && !isNorthUp
-                    val targetRotate = if (lockPerp) 0f else bearing.toFloat()
-                    if (lastLockPerp != lockPerp) {
-                        lastLockPerp = lockPerp
-                        lastCarIconRotate = targetRotate
-                        st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
-                            PropertyFactory.iconAnchor(if (lockPerp) "bottom" else "center"),
-                            PropertyFactory.iconRotationAlignment(if (lockPerp) "viewport" else "map"),
-                            PropertyFactory.iconRotate(targetRotate)
-                        )
-                    } else if (!lockPerp && kotlin.math.abs(targetRotate - lastCarIconRotate) > 0.6f) {
-                        lastCarIconRotate = targetRotate
-                        st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
-                            PropertyFactory.iconRotate(targetRotate)
-                        )
+                    if (!useComposeCar) {
+                        if (kotlin.math.abs(lat - lastCarGeoLat) > 1e-6 || kotlin.math.abs(lon - lastCarGeoLon) > 1e-6) {
+                            lastCarGeoLat = lat
+                            lastCarGeoLon = lon
+                            st.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
+                                buildFeatureCollection(listOf(lat to lon))
+                            )
+                        }
+                        val targetRotate = bearing.toFloat()
+                        if (kotlin.math.abs(targetRotate - lastCarIconRotate) > 1.0f) {
+                            lastCarIconRotate = targetRotate
+                            st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                                PropertyFactory.iconRotate(targetRotate)
+                            )
+                        }
                     }
                 }
                 if (follow) {
@@ -1142,7 +1164,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         carBearing = (carBearing + bDiff * 0.15 + 360.0) % 360.0
                     }
                     if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
                         mapZoomLevel += (targetZ - mapZoomLevel) * 0.04
                     }
                     syncCarAndCamera(carLat, carLon, carBearing, isFollowGps)
@@ -1184,7 +1206,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val (bLat, bLon) = currentPts[idx + 1]
                     val segLenMeters = RoutingClient.haversineMeters(aLat, aLon, bLat, bLon).coerceAtLeast(1.0)
 
-                    val stepMeters = (simSpeedKmh.coerceAtLeast(10) / 3.6) * 0.016
+                    val effectiveSimSpeed = if (simAutoSpeed) speedLimit.coerceIn(20, 120) else simSpeedKmh
+                    if (simAutoSpeed && simSpeedKmh != effectiveSimSpeed) simSpeedKmh = effectiveSimSpeed
+                    val stepMeters = (effectiveSimSpeed.coerceAtLeast(10) / 3.6) * 0.016
                     segOffsetMeters += stepMeters
                     while (segOffsetMeters >= segLenMeters && idx + 1 < currentPts.lastIndex) {
                         segOffsetMeters -= segLenMeters
@@ -1219,7 +1243,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
 
                     if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
                         mapZoomLevel += (targetZ - mapZoomLevel) * 0.04
                     }
                     syncCarAndCamera(curLat, curLon, carBearing, isFollowGps)
@@ -1247,7 +1271,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                     val camPts = enabledSafetyPoints
                     style.getSourceAs<GeoJsonSource>("bien-bao-src")?.setGeoJson(
-                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.BIEN_BAO }.map { it.lat to it.lon })
+                        buildBienBaoFeatureCollection(camPts.filter { it.category == SafetyCategory.BIEN_BAO })
                     )
                     style.getSourceAs<GeoJsonSource>("cam-phat-nguoi-src")?.setGeoJson(
                         buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_PHAT_NGUOI }.map { it.lat to it.lon })
@@ -1360,12 +1384,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 style.addImage("icon-cam-den-do", buildSafetyIconBitmap(SafetyCategory.CAMERA_DEN_DO))
                 style.addImage("icon-cam-gt", buildSafetyIconBitmap(SafetyCategory.CAMERA_GIAO_THONG))
                 style.addImage("icon-bien-bao", buildSafetyIconBitmap(SafetyCategory.BIEN_BAO))
+                listOf(20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120).forEach { spd ->
+                    style.addImage("icon-speed-$spd", buildSpeedSignBitmap(spd))
+                }
                 listOf(
                     Triple("cam-phat-nguoi-src", "cam-phat-nguoi-layer", "icon-cam-phat-nguoi"),
                     Triple("cam-toc-do-src", "cam-toc-do-layer", "icon-cam-toc-do"),
                     Triple("cam-den-do-src", "cam-den-do-layer", "icon-cam-den-do"),
-                    Triple("cam-gt-src", "cam-gt-layer", "icon-cam-gt"),
-                    Triple("bien-bao-src", "bien-bao-layer", "icon-bien-bao")
+                    Triple("cam-gt-src", "cam-gt-layer", "icon-cam-gt")
                 ).forEach { (srcId, layerId, iconId) ->
                     style.addSource(GeoJsonSource(srcId, emptyFeatureCollection()))
                     style.addLayer(SymbolLayer(layerId, srcId).withProperties(
@@ -1375,6 +1401,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         PropertyFactory.iconSize(1.35f)
                     ))
                 }
+                style.addSource(GeoJsonSource("bien-bao-src", emptyFeatureCollection()))
+                style.addLayer(SymbolLayer("bien-bao-layer", "bien-bao-src").withProperties(
+                    PropertyFactory.iconImage(Expression.coalesce(Expression.get("iconId"), Expression.literal("icon-bien-bao"))),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(1.25f)
+                ))
                 style.addImage("icon-convoy", buildMapMarkerBitmap("convoy"))
                 style.addImage("icon-ev", buildMapMarkerBitmap("ev"))
                 style.addImage("icon-pin", buildMapMarkerBitmap("pin"))
@@ -1492,6 +1525,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 map.uiSettings.isRotateGesturesEnabled = true
                                 map.addOnCameraIdleListener {
                                     mapZoomLevel = map.cameraPosition.zoom
+                                    map.cameraPosition.target?.let { tgt ->
+                                        mapViewportLat = tgt.latitude
+                                        mapViewportLon = tgt.longitude
+                                    }
                                 }
                                 map.addOnCameraMoveStartedListener { reason ->
                                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
@@ -1533,7 +1570,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 }
                                 map.cameraPosition = CameraPosition.Builder()
                                     .target(LatLng(defaultLat, defaultLon))
-                                    .zoom(17.2)
+                                    .zoom(settings.defaultNavZoom.toDouble())
                                     .tilt(50.0)
                                     .build()
                             }
@@ -1585,7 +1622,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         learnedCount = learnedPoints.size,
                         isNorthUp = isNorthUp,
                         isRouteOverview = isRouteOverview,
-                        isPaused = isPaused
+                        isPaused = isPaused,
+                        simAutoSpeed = simAutoSpeed,
+                        vehicleBitmap = currentVehicleBitmap
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -1695,9 +1734,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (!isSimulating) speedKmh = 0
                     },
                         onChangeSimSpeed = {
+                            simAutoSpeed = false
                             simSpeedKmh = it
                             if (isSimulating) speedKmh = it
                             aiReplyBanner = "🚗 Tốc độ giả lập: $it km/h"
+                        },
+                        onEnableSimAutoSpeed = {
+                            simAutoSpeed = true
+                            simSpeedKmh = speedLimit.coerceIn(20, 120)
+                            if (isSimulating) speedKmh = simSpeedKmh
                         },
                         onToggleHud = { isHudMode = !isHudMode },
                         onToggleFollowGps = {
@@ -1706,7 +1751,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         isFollowGps = true
                         isNorthUp = false
                         manualZoomUntilMs = 0L
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
                         mapZoomLevel = targetZ
                         lookAheadMeters = (220.0 * Math.pow(2.0, 17.2 - targetZ)).coerceIn(40.0, 2500.0)
                         @SuppressLint("MissingPermission")
@@ -2195,6 +2240,39 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun emptyFeatureCollection(): String = """{"type":"FeatureCollection","features":[]}"""
+
+    private fun buildSpeedSignBitmap(speedKmh: Int): Bitmap {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+        paint.color = android.graphics.Color.WHITE
+        canvas.drawCircle(cx, cy, 29f, paint)
+        paint.color = android.graphics.Color.parseColor("#DC2626")
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 7f
+        canvas.drawCircle(cx, cy, 24.5f, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = android.graphics.Color.parseColor("#0F172A")
+        paint.textAlign = Paint.Align.CENTER
+        paint.isFakeBoldText = true
+        paint.textSize = if (speedKmh >= 100) 21f else 25f
+        val fm = paint.fontMetrics
+        val textY = cy - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(speedKmh.toString(), cx, textY, paint)
+        return bmp
+    }
+
+    private fun buildBienBaoFeatureCollection(points: List<SafetyPoint>): String {
+        val allowedSpeeds = setOf(20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120)
+        val features = points.joinToString(",") { pt ->
+            val iconId = if (pt.speedLimitKmh in allowedSpeeds) "icon-speed-${pt.speedLimitKmh}" else "icon-bien-bao"
+            """{"type":"Feature","properties":{"iconId":"$iconId"},"geometry":{"type":"Point","coordinates":[${pt.lon},${pt.lat}]}}"""
+        }
+        return """{"type":"FeatureCollection","features":[$features]}"""
+    }
 
     private fun buildFeatureCollection(coords: List<Pair<Double, Double>>): String {
         val features = coords.joinToString(",") { (lat, lon) ->

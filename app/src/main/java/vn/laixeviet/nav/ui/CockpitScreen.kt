@@ -29,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -133,7 +134,9 @@ data class CockpitUiState(
     val learnedCount: Int = 0,
     val isNorthUp: Boolean = false,
     val isRouteOverview: Boolean = false,
-    val isPaused: Boolean = false
+    val isPaused: Boolean = false,
+    val simAutoSpeed: Boolean = true,
+    val vehicleBitmap: android.graphics.Bitmap? = null
 )
 
 class CockpitCallbacks(
@@ -181,7 +184,8 @@ class CockpitCallbacks(
     val onToggleRouteOverview: () -> Unit = {},
     val onPauseNavigationMode: () -> Unit = {},
     val onResumeNavigationMode: () -> Unit = {},
-    val onRouteDetailsVisibilityChanged: (Boolean) -> Unit = {}
+    val onRouteDetailsVisibilityChanged: (Boolean) -> Unit = {},
+    val onEnableSimAutoSpeed: () -> Unit = {}
 )
 
 data class LiveTrafficCamera(
@@ -298,6 +302,7 @@ fun CockpitOverlay(
                     CockpitLeftSimControls(
                         isSimulating = state.isSimulating,
                         simSpeedKmh = state.simSpeedKmh,
+                        simAutoSpeed = state.simAutoSpeed,
                         showSimSlider = showSimSlider,
                         onToggleSimSlider = { showSimSlider = !showSimSlider },
                         cb = cb,
@@ -1002,6 +1007,7 @@ private fun CockpitRightControls(
 private fun CockpitLeftSimControls(
     isSimulating: Boolean,
     simSpeedKmh: Int,
+    simAutoSpeed: Boolean,
     showSimSlider: Boolean,
     onToggleSimSlider: () -> Unit,
     cb: CockpitCallbacks,
@@ -1061,8 +1067,24 @@ private fun CockpitLeftSimControls(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Tốc độ mô phỏng", color = Color(0xFFBAE6FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(if (simAutoSpeed) "Theo biển báo" else "Tốc độ tự chọn", color = Color(0xFFBAE6FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text("$simSpeedKmh km/h", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (simAutoSpeed) Color(0xFF059669) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                        .border(1.dp, if (simAutoSpeed) Color(0xFF34D399) else Color(0xFF475569), RoundedCornerShape(8.dp))
+                        .clickable { cb.onEnableSimAutoSpeed() }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (simAutoSpeed) "✓ Đang tự động theo biển báo" else "🔄 Bật tự động theo biển báo",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 Slider(
                     value = simSpeedKmh.toFloat().coerceIn(20f, 140f),
@@ -1183,6 +1205,25 @@ private fun CockpitBottomArea(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) { Text("Dẫn đường", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                 }
+            }
+        }
+
+        if (state.isFollowGps && !state.isNorthUp && !state.isRouteOverview && state.vehicleBitmap != null) {
+            val vHeightDp = when (state.settings.vehicleIconSize) {
+                VehicleIconSize.SMALL -> 46.dp
+                VehicleIconSize.MEDIUM -> 58.dp
+                VehicleIconSize.LARGE -> 70.dp
+                VehicleIconSize.XLARGE -> 84.dp
+            }
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Image(
+                    bitmap = state.vehicleBitmap.asImageBitmap(),
+                    contentDescription = "Phương tiện",
+                    modifier = Modifier.height(vHeightDp)
+                )
             }
         }
 
@@ -1311,13 +1352,7 @@ private fun CockpitBottomArea(
                     Text("🛣️ Thanh lộ trình", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                     Text("Chạm giữ trên bản đồ để ghim điểm đến", color = Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFF065F46), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Text(if (state.isNorthUp) "🧭 Bắc" else "🧭 Theo xe", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
+
             }
         }
         }
@@ -2345,6 +2380,19 @@ private fun SettingsNavTabContent(
 
     SettingsSwitchRow("🏙️ Góc nhìn 3D nghiêng khi lái xe", settings.is3dPerspective) {
         cb.onUpdateSettings(settings.copy(is3dPerspective = !settings.is3dPerspective))
+    }
+
+    Column {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("🔍 Phóng to bản đồ mặc định khi đi:", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+            Text(String.format("%.1fx", settings.defaultNavZoom), color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = settings.defaultNavZoom.coerceIn(14.0f, 18.0f),
+            onValueChange = { cb.onUpdateSettings(settings.copy(defaultNavZoom = (it * 5f).toInt() / 5f)) },
+            valueRange = 14.0f..18.0f,
+            colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFF38BDF8))
+        )
     }
 
     Text("Biểu tượng phương tiện trên bản đồ:", color = Color(0xFFCBD5E1), fontSize = 12.sp)

@@ -92,11 +92,11 @@ object RoutingClient {
         return if (bestDist <= maxSnapMeters) bestLat to bestLon else lat to lon
     }
 
-    fun smartZoomForSpeed(speedKmh: Int): Double = when {
-        speedKmh <= 25 -> 17.8
-        speedKmh <= 55 -> 17.3
-        speedKmh <= 85 -> 16.7
-        else -> 16.0
+    fun smartZoomForSpeed(speedKmh: Int, baseZoom: Double = 16.0): Double = when {
+        speedKmh <= 25 -> baseZoom
+        speedKmh <= 55 -> (baseZoom - 0.4).coerceAtLeast(13.5)
+        speedKmh <= 85 -> (baseZoom - 0.9).coerceAtLeast(13.0)
+        else -> (baseZoom - 1.4).coerceAtLeast(12.5)
     }
 
     fun smartTiltForSpeed(speedKmh: Int): Double = when {
@@ -181,19 +181,41 @@ object RoutingClient {
     fun inferSpeedLimitKmh(roadName: String, segmentSpeedKmh: Double = 50.0): Int {
         val r = roadName.lowercase()
         return when {
-            r.contains("hà nội - hải phòng") || r.contains("long thành - dầu giây") -> 120
-            r.contains("pháp vân") || r.contains("trung lương") || r.contains("nội bài - lào cai") || r.contains("cam lâm") -> 100
-            r.contains("cao tốc") || r.contains("ct.") || r.contains("đct") -> if (segmentSpeedKmh >= 85.0) 120 else 100
+            r.contains("hà nội - hải phòng") || r.contains("hà nội – hải phòng") ||
+                r.contains("long thành - dầu giây") || r.contains("long thành – dầu giây") ||
+                r.contains("phan thiết - dầu giây") || r.contains("phan thiết – dầu giây") ||
+                r.contains("đà nẵng - quảng ngãi") || r.contains("đà nẵng – quảng ngãi") ||
+                r.contains("hạ long - vân đồn") || r.contains("vân đồn - móng cái") -> 120
+            r.contains("pháp vân") || r.contains("cầu giẽ - ninh bình") ||
+                r.contains("trung lương") || r.contains("nội bài - lào cai") ||
+                r.contains("bến lức") || r.contains("đại lộ thăng long") -> 100
+            r.contains("cam lâm") || r.contains("vĩnh hảo") || r.contains("mai sơn") ||
+                r.contains("diễn châu") || r.contains("mỹ thuận") || r.contains("nha trang - cam lâm") -> 90
+            r.contains("cam lộ - la sơn") || r.contains("la sơn - túy loan") -> 80
+            r.contains("cao tốc") || r.contains("ct.") || r.contains("đct") -> when {
+                segmentSpeedKmh >= 95.0 -> 120
+                segmentSpeedKmh >= 80.0 -> 100
+                else -> 90
+            }
             r.contains("hầm") -> 60
-            r.contains("quốc lộ") || r.contains("ql") -> if (segmentSpeedKmh >= 42.0) 80 else 60
-            r.contains("đại lộ") || r.contains("vành đai") || r.contains("xa lộ") -> if (segmentSpeedKmh >= 45.0) 80 else 60
-            r.contains("tỉnh lộ") || r.contains("đt") || r.contains("tl.") -> if (segmentSpeedKmh >= 40.0) 70 else 50
+            r.contains("quốc lộ") || r.contains("ql") -> when {
+                segmentSpeedKmh >= 65.0 -> 90
+                segmentSpeedKmh >= 45.0 -> 80
+                else -> 60
+            }
+            r.contains("đại lộ") || r.contains("vành đai") || r.contains("xa lộ") -> when {
+                segmentSpeedKmh >= 65.0 -> 80
+                segmentSpeedKmh >= 45.0 -> 60
+                else -> 50
+            }
+            r.contains("tỉnh lộ") || r.contains("đt") || r.contains("tl.") -> if (segmentSpeedKmh >= 42.0) 80 else 50
             r.contains("đường huyện") || r.contains("đh") || r.contains("hương lộ") || r.contains("hl") -> if (segmentSpeedKmh >= 38.0) 60 else 50
-            r.contains("hẻm") || r.contains("ngõ") -> 40
+            r.contains("hẻm") || r.contains("ngõ") || r.contains("khu dân cư") -> 40
             r.contains("phố") || r.contains("đường") -> if (segmentSpeedKmh >= 48.0) 60 else 50
-            segmentSpeedKmh >= 85.0 -> 90
-            segmentSpeedKmh >= 60.0 -> 80
-            segmentSpeedKmh >= 42.0 -> 60
+            segmentSpeedKmh >= 95.0 -> 100
+            segmentSpeedKmh >= 75.0 -> 90
+            segmentSpeedKmh >= 58.0 -> 80
+            segmentSpeedKmh >= 45.0 -> 60
             else -> 50
         }
     }
@@ -674,9 +696,19 @@ object RoutingClient {
         return null
     }
 
+    private fun parseOsmMaxSpeed(raw: String): Int? {
+        val s = raw.trim().lowercase()
+        if (s.isBlank()) return null
+        if ("urban" in s) return 50
+        if ("rural" in s) return 80
+        if ("motorway" in s) return 120
+        val firstPart = s.split(";", ",", "|").firstOrNull()?.trim().orEmpty()
+        return firstPart.filter { it.isDigit() }.toIntOrNull()?.takeIf { it in 20..120 }
+    }
+
     suspend fun fetchCurrentRoadInfo(lat: Double, lon: Double): RoadSpeedInfo? = withContext(Dispatchers.IO) {
         runCatching {
-            val query = "[out:json][timeout:5];way(around:45,$lat,$lon)[\"highway\"];out tags 8;"
+            val query = "[out:json][timeout:5];way(around:45,$lat,$lon)[\"highway\"];out tags 10;"
             val body = queryOverpassWithFallback(query, timeoutMs = 4500) ?: return@withContext null
             val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext null
             val priority = listOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street")
@@ -701,31 +733,34 @@ object RoutingClient {
                 }
             }
             val rawMax = tags.optString("maxspeed").ifBlank { tags.optString("maxspeed:forward") }
-            val explicitMax = rawMax.filter { it.isDigit() }.toIntOrNull()?.takeIf { it in 20..130 }
+            val explicitMax = parseOsmMaxSpeed(rawMax)
             val lanes = tags.optString("lanes", "").toIntOrNull() ?: 2
-            val oneway = tags.optString("oneway", "") == "yes" || tags.optString("dual_carriageway", "") == "yes"
-            val zone = tags.optString("maxspeed:type", "").lowercase() + " " + tags.optString("zone:traffic", "").lowercase()
+            val isDual = tags.optString("dual_carriageway", "") == "yes" ||
+                tags.optString("oneway", "") == "yes" ||
+                lanes >= 4
+            val isTunnel = tags.optString("tunnel", "") == "yes"
+            val zone = (tags.optString("maxspeed:type", "") + " " + tags.optString("zone:traffic", "") + " " + rawMax).lowercase()
             val isUrban = "urban" in zone || hw in listOf("residential", "living_street", "tertiary") ||
-                (roadName.lowercase().let { it.startsWith("đường ") || it.startsWith("phố ") } && !oneway && lanes <= 2)
+                (roadName.lowercase().let { it.startsWith("đường ") || it.startsWith("phố ") } && !isDual)
 
-            val limit = explicitMax ?: when (hw) {
-                "motorway" -> if (lanes <= 2 && !oneway) 100 else 120
-                "trunk" -> when {
-                    isUrban && (oneway || lanes >= 4) -> 60
+            val limit = explicitMax ?: when {
+                isTunnel -> if (isUrban && !isDual) 50 else 60
+                hw == "motorway" -> if (lanes <= 2 && !isDual) 100 else 120
+                hw == "trunk" || hw == "primary" -> when {
+                    isUrban && isDual -> 60
                     isUrban -> 50
-                    oneway || lanes >= 4 -> 90
+                    isDual -> 90
                     else -> 80
                 }
-                "primary" -> when {
-                    isUrban && (oneway || lanes >= 4) -> 60
+                hw == "secondary" -> when {
+                    isUrban && isDual -> 60
                     isUrban -> 50
-                    oneway || lanes >= 4 -> 90
+                    isDual -> 90
                     else -> 80
                 }
-                "secondary" -> if (isUrban) 50 else if (oneway || lanes >= 4) 80 else 70
-                "tertiary" -> if (isUrban) 50 else 70
-                "living_street" -> 30
-                "residential", "service", "unclassified" -> 50
+                hw == "tertiary" -> if (isUrban) 50 else 70
+                hw == "living_street" -> 30
+                hw in listOf("residential", "service", "unclassified") -> 40
                 else -> inferSpeedLimitKmh(roadName, 55.0)
             }
             RoadSpeedInfo(roadName = roadName, speedLimitKmh = limit, isUrban = isUrban, highwayType = hw)
@@ -735,9 +770,10 @@ object RoutingClient {
     suspend fun fetchOverpassSafetyPointsForRoute(route: NavRoute): List<SafetyPoint> = coroutineScope {
         val coords = route.coordinates
         if (coords.isEmpty()) return@coroutineScope emptyList()
-        val sampleIndices = listOf(0, coords.size / 4, coords.size / 2, (coords.size * 3) / 4, coords.lastIndex)
-            .filter { it in coords.indices }
-            .distinct()
+        val sampleCount = (route.totalDistanceMeters / 15000).coerceIn(3, 10)
+        val sampleIndices = (0..sampleCount).map { step ->
+            ((coords.lastIndex.toDouble() * step) / sampleCount).roundToInt().coerceIn(0, coords.lastIndex)
+        }.distinct()
         sampleIndices.map { idx ->
             async {
                 val (lat, lon) = coords[idx]
@@ -748,49 +784,81 @@ object RoutingClient {
 
     suspend fun fetchOverpassSafetyPoints(lat: Double, lon: Double): List<SafetyPoint> = withContext(Dispatchers.IO) {
         runCatching {
-            val query = "[out:json][timeout:8];(" +
-                "node['highway'='speed_camera'](around:15000,$lat,$lon);" +
+            val query = "[out:json][timeout:9];(" +
+                "node['highway'='speed_camera'](around:16000,$lat,$lon);" +
+                "node['enforcement'='maxspeed'](around:16000,$lat,$lon);" +
                 "node['man_made'='surveillance'](around:12000,$lat,$lon);" +
                 "node['traffic_sign'](around:12000,$lat,$lon);" +
                 "node['hazard'](around:12000,$lat,$lon);" +
                 "node['railway'='level_crossing'](around:12000,$lat,$lon);" +
-                "node['highway'='traffic_signals'](around:3500,$lat,$lon);" +
+                "node['highway'='traffic_signals'](around:4500,$lat,$lon);" +
+                "node['barrier'='toll_booth'](around:15000,$lat,$lon);" +
+                "node['traffic_calming'](around:4000,$lat,$lon);" +
+                "way['maxspeed'](around:8000,$lat,$lon);" +
+                "way['overtaking'='no'](around:10000,$lat,$lon);" +
+                "way['tunnel'='yes']['highway'](around:12000,$lat,$lon);" +
                 "way['motor_vehicle'='no'](around:8000,$lat,$lon);" +
-                ");out center 120;"
-            val body = queryOverpassWithFallback(query, timeoutMs = 6500) ?: return@withContext emptyList()
+                ");out center 220;"
+            val body = queryOverpassWithFallback(query, timeoutMs = 7000) ?: return@withContext emptyList()
             val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext emptyList()
             val list = mutableListOf<SafetyPoint>()
+            val seenSpeedGrid = HashSet<String>()
             for (i in 0 until elements.length()) {
                 val el = elements.getJSONObject(i)
+                val elType = el.optString("type", "node")
                 val center = el.optJSONObject("center")
                 val elLat = if (!el.isNull("lat")) el.optDouble("lat", Double.NaN) else center?.optDouble("lat", Double.NaN) ?: Double.NaN
                 val elLon = if (!el.isNull("lon")) el.optDouble("lon", Double.NaN) else center?.optDouble("lon", Double.NaN) ?: Double.NaN
                 if (elLat.isNaN() || elLon.isNaN()) continue
                 val tags = el.optJSONObject("tags")
                 val hw = tags?.optString("highway", "") ?: ""
+                val enf = tags?.optString("enforcement", "") ?: ""
                 val mm = tags?.optString("man_made", "") ?: ""
                 val rw = tags?.optString("railway", "") ?: ""
                 val hz = tags?.optString("hazard", "") ?: ""
                 val mv = tags?.optString("motor_vehicle", "") ?: ""
+                val barrier = tags?.optString("barrier", "") ?: ""
+                val calming = tags?.optString("traffic_calming", "") ?: ""
+                val overtaking = tags?.optString("overtaking", "") ?: ""
+                val tunnel = tags?.optString("tunnel", "") ?: ""
                 val ts = tags?.optString("traffic_sign", "")?.lowercase() ?: ""
-                val maxSpd = tags?.optString("maxspeed", "")?.filter { it.isDigit() }?.toIntOrNull() ?: 0
+                val rawMax = tags?.optString("maxspeed", "")?.ifBlank { tags.optString("maxspeed:forward", "") } ?: ""
+                val maxSpd = parseOsmMaxSpeed(rawMax) ?: 0
+                val roadLabel = tags?.optString("name:vi")?.ifBlank { tags.optString("name", "") }.orEmpty()
+
+                if (elType == "way" && maxSpd > 0 && mv != "no" && overtaking != "no" && tunnel != "yes") {
+                    val gridKey = "${(elLat * 140).toInt()}_${(elLon * 140).toInt()}_$maxSpd"
+                    if (!seenSpeedGrid.add(gridKey)) continue
+                }
+
                 val (title, cat, spd) = when {
-                    hw == "speed_camera" -> Triple("🎯 Camera tốc độ", SafetyCategory.CAMERA_TOC_DO, maxSpd)
+                    hw == "speed_camera" || enf == "maxspeed" -> {
+                        val t = if (maxSpd > 0) "🎯 Camera tốc độ ($maxSpd km/h)" else "🎯 Camera tốc độ"
+                        Triple(t, SafetyCategory.CAMERA_TOC_DO, maxSpd)
+                    }
                     mm == "surveillance" -> Triple("📷 Camera giao thông", SafetyCategory.CAMERA_GIAO_THONG, maxSpd)
                     hw == "traffic_signals" -> Triple("🚦 Đèn xanh đỏ", SafetyCategory.CAMERA_DEN_DO, 0)
-                    rw == "level_crossing" -> Triple("🚆 Giao cắt đường sắt", SafetyCategory.BIEN_BAO, 0)
+                    barrier == "toll_booth" -> Triple("🚧 Trạm thu phí (Giảm tốc 40 km/h)", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 40)
+                    rw == "level_crossing" -> Triple("🚆 Giao cắt đường sắt", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 40)
+                    tunnel == "yes" -> Triple("🚇 Hầm đường bộ (${if (maxSpd > 0) maxSpd else 60} km/h)", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 60)
+                    overtaking == "no" -> Triple("⚠️ Đoạn đường cấm vượt", SafetyCategory.BIEN_BAO, maxSpd)
+                    calming.isNotBlank() -> Triple("⚠️ Gờ giảm tốc", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 30)
                     mv == "no" || "p.102" in ts || "p.103" in ts -> Triple("⛔ Đường cấm / Cấm ô tô", SafetyCategory.BIEN_BAO, 0)
-                    "r.420" in ts || "city_limit" in ts -> Triple("🏘️ Bắt đầu khu dân cư", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 50)
-                    "r.421" in ts -> Triple("🛣️ Hết khu dân cư", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 80)
+                    "r.420" in ts || "city_limit" in ts -> Triple("🏘️ Bắt đầu khu dân cư (${if (maxSpd > 0) maxSpd else 50} km/h)", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 50)
+                    "r.421" in ts -> Triple("🛣️ Hết khu dân cư (${if (maxSpd > 0) maxSpd else 80} km/h)", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 80)
                     "dp.133" in ts -> Triple("✅ Hết cấm vượt", SafetyCategory.BIEN_BAO, maxSpd)
                     "p.125" in ts -> Triple("⚠️ Bắt đầu cấm vượt", SafetyCategory.BIEN_BAO, maxSpd)
                     "dp.134" in ts || "dp.135" in ts -> Triple("✅ Hết hạn chế tốc độ", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 80)
-                    "p.127" in ts || maxSpd > 0 -> Triple("🛑 Biển tốc độ ${if (maxSpd > 0) maxSpd else 50} km/h", SafetyCategory.BIEN_BAO, if (maxSpd > 0) maxSpd else 50)
+                    "p.127" in ts || maxSpd > 0 -> {
+                        val s = if (maxSpd > 0) maxSpd else 50
+                        val suffix = if (roadLabel.isNotBlank()) " · $roadLabel" else ""
+                        Triple("🛑 Biển tốc độ $s km/h$suffix", SafetyCategory.BIEN_BAO, s)
+                    }
                     hz.isNotBlank() -> Triple("⚠️ Biển cảnh báo nguy hiểm", SafetyCategory.BIEN_BAO, maxSpd)
                     ts.isNotBlank() -> Triple("⚠️ Biển báo giao thông", SafetyCategory.BIEN_BAO, maxSpd)
                     else -> Triple("📷 Camera phạt nguội", SafetyCategory.CAMERA_PHAT_NGUOI, maxSpd)
                 }
-                list.add(SafetyPoint("osm_${el.optLong("id")}", title, elLat, elLon, 0.0, spd, cat))
+                list.add(SafetyPoint("osm_${elType}_${el.optLong("id")}", title, elLat, elLon, 0.0, spd, cat))
             }
             list
         }.getOrDefault(emptyList())
