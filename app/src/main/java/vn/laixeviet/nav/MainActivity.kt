@@ -333,6 +333,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var isOffRoute by remember { mutableStateOf(false) }
             var pinnedLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
             var aiReplyBanner by remember { mutableStateOf<String?>(null) }
+            var isAiVoiceOverlayOpen by remember { mutableStateOf(false) }
+            var isAiListening by remember { mutableStateOf(false) }
+            var aiListeningPartial by remember { mutableStateOf("") }
             var routes by remember { mutableStateOf<List<NavRoute>>(emptyList()) }
             var selectedRouteIndex by remember { mutableIntStateOf(0) }
             var currentStepIndex by remember { mutableIntStateOf(0) }
@@ -747,26 +750,111 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             onVoiceResultCallback = { candidates -> handleAiCommandCandidates(candidates) }
 
-            fun startVoiceRecognition() {
-                steeringVoiceTrigger = { startVoiceRecognition() }
+            var activeAiRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+            DisposableEffect(Unit) {
+                val rec = if (SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
+                    runCatching { SpeechRecognizer.createSpeechRecognizer(this@MainActivity) }.getOrNull()
+                } else null
+                rec?.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isAiListening = true
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        isAiListening = false
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                    override fun onError(error: Int) {
+                        isAiListening = false
+                        isVoiceModalActive = false
+                        aiListeningPartial = ""
+                        if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                            aiReplyBanner = "Chưa nghe rõ lệnh, hãy chạm biểu tượng mic để nói lại."
+                        } else if (error != SpeechRecognizer.ERROR_CLIENT) {
+                            aiReplyBanner = "Không nhận dạng được giọng nói (mã $error). Hãy chạm mic để thử lại."
+                        }
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull { it.isNotBlank() }?.trim()
+                        if (!partial.isNullOrBlank()) {
+                            aiListeningPartial = partial
+                        }
+                    }
+                    override fun onResults(results: Bundle?) {
+                        isAiListening = false
+                        isVoiceModalActive = false
+                        aiListeningPartial = ""
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotBlank() }
+                            .orEmpty()
+                        if (matches.isNotEmpty()) {
+                            handleAiCommandCandidates(matches)
+                        }
+                    }
+                })
+                activeAiRecognizer = rec
+                onDispose {
+                    runCatching { rec?.destroy() }
+                    activeAiRecognizer = null
+                }
+            }
+
+            fun closeAiOverlay() {
+                isAiVoiceOverlayOpen = false
+                isAiListening = false
+                isVoiceModalActive = false
+                aiListeningPartial = ""
+                runCatching { activeAiRecognizer?.cancel() }
+            }
+
+            fun startVoiceRecognition(fromMicToggle: Boolean = false) {
+                steeringVoiceTrigger = { startVoiceRecognition(false) }
+                isAiVoiceOverlayOpen = true
+                if (!hasAudioPerm) {
+                    aiReplyBanner = "Vui lòng cấp quyền Micro để ra lệnh bằng giọng nói."
+                    permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                    return
+                }
+                if (fromMicToggle && isAiListening) {
+                    isAiListening = false
+                    isVoiceModalActive = false
+                    runCatching { activeAiRecognizer?.stopListening() }
+                    return
+                }
+                val rec = activeAiRecognizer
+                if (rec == null || !SpeechRecognizer.isRecognitionAvailable(this@MainActivity)) {
+                    isAiListening = false
+                    isVoiceModalActive = false
+                    aiReplyBanner = "Thiết bị chưa bật dịch vụ nhận dạng giọng nói Google."
+                    return
+                }
+                aiReplyBanner = null
+                aiListeningPartial = ""
                 isVoiceModalActive = true
-                val launched = runCatching {
+                isAiListening = true
+                val started = runCatching {
                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
                         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "vi-VN")
+                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
                         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói lệnh: Tìm đường đi..., Tìm cây xăng, Camera...")
                     }
-                    voiceLauncher.launch(intent)
+                    rec.startListening(intent)
                 }.isSuccess
-                if (!launched) {
+                if (!started) {
+                    isAiListening = false
                     isVoiceModalActive = false
-                    aiReplyBanner = "Thiết bị chưa bật nhận dạng giọng nói Google. Hãy dùng nút 🤖 để nhập lệnh."
+                    aiReplyBanner = "Không thể khởi động micro ngay lúc này. Hãy chạm mic để thử lại."
                 }
             }
+            steeringVoiceTrigger = { startVoiceRecognition(false) }
 
             fun normalizeVi(input: String): String {
                 val n = Normalizer.normalize(input, Normalizer.Form.NFD)
@@ -2043,7 +2131,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         pendingCommunityPoint = pendingCommunityPoint,
                         estimatedTollCount = estTollCount,
                         estimatedTollVnd = estTollVnd,
-                        nextManeuverDistanceMeters = nextManeuverDistMeters
+                        nextManeuverDistanceMeters = nextManeuverDistMeters,
+                        isAiVoiceOverlayOpen = isAiVoiceOverlayOpen,
+                        isAiListening = isAiListening,
+                        aiListeningPartial = aiListeningPartial
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -2150,7 +2241,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         },
                         onStopNavigationMode = { isNavigating = false; isPaused = true; wasSimulatingBeforePause = isSimulating; isSimulating = false; speedKmh = 0 },
                         onEndNavigationMode = { isNavigating = false; isPaused = false; wasSimulatingBeforePause = false; routes = emptyList(); isSimulating = false; speedKmh = 0; isRouteOverview = false },
-                        onStartVoiceCommand = { startVoiceRecognition() },
+                        onStartVoiceCommand = { startVoiceRecognition(fromMicToggle = true) },
+                        onOpenAiOverlay = { startVoiceRecognition(fromMicToggle = false) },
+                        onCloseAiOverlay = { closeAiOverlay() },
                         onSubmitAiCommand = { cmdText -> handleAiCommandText(cmdText) },
                         onDismissAiBanner = { aiReplyBanner = null },
                         onToggleSimulating = {

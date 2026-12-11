@@ -145,7 +145,10 @@ data class CockpitUiState(
     val pendingCommunityPoint: SafetyPoint? = null,
     val estimatedTollCount: Int = 0,
     val estimatedTollVnd: Int = 0,
-    val nextManeuverDistanceMeters: Int = -1
+    val nextManeuverDistanceMeters: Int = -1,
+    val isAiVoiceOverlayOpen: Boolean = false,
+    val isAiListening: Boolean = false,
+    val aiListeningPartial: String = ""
 )
 
 class CockpitCallbacks(
@@ -199,7 +202,9 @@ class CockpitCallbacks(
     val onEnableSimAutoSpeed: () -> Unit = {},
     val onAcceptCommunityPoint: () -> Unit = {},
     val onRejectCommunityPoint: () -> Unit = {},
-    val onVoteSafetyPoint: (String, Boolean, Int) -> Unit = { _, _, _ -> }
+    val onVoteSafetyPoint: (String, Boolean, Int) -> Unit = { _, _, _ -> },
+    val onOpenAiOverlay: () -> Unit = {},
+    val onCloseAiOverlay: () -> Unit = {}
 )
 
 data class LiveTrafficCamera(
@@ -258,7 +263,6 @@ fun CockpitOverlay(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var activeSettingsTab by remember { mutableStateOf(SettingsTab.ALERTS) }
     var showRouteDetailsSheet by remember { mutableStateOf(false) }
-    var showAiSheet by remember { mutableStateOf(false) }
     var showSearchSheet by remember { mutableStateOf(false) }
     var showReportSheet by remember { mutableStateOf(false) }
     var showMapStylePicker by remember { mutableStateOf(false) }
@@ -289,7 +293,7 @@ fun CockpitOverlay(
         return
     }
 
-    val anyModalOpen = showAiSheet || showSearchSheet || showReportSheet || showRouteDetailsSheet || showSettingsSheet || showMapStylePicker || showLiveCamSheet
+    val anyModalOpen = state.isAiVoiceOverlayOpen || showSearchSheet || showReportSheet || showRouteDetailsSheet || showSettingsSheet || showMapStylePicker || showLiveCamSheet
 
     Box(
         modifier = modifier
@@ -326,17 +330,15 @@ fun CockpitOverlay(
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                 ) {
-                    if (state.isSimulating) {
-                        CockpitLeftSimControls(
-                            isSimulating = state.isSimulating,
-                            simSpeedKmh = state.simSpeedKmh,
-                            simAutoSpeed = state.simAutoSpeed,
-                            showSimSlider = showSimSlider,
-                            onToggleSimSlider = { showSimSlider = !showSimSlider },
-                            cb = cb,
-                            modifier = Modifier.align(Alignment.CenterStart)
-                        )
-                    }
+                    CockpitLeftSimControls(
+                        isSimulating = state.isSimulating,
+                        simSpeedKmh = state.simSpeedKmh,
+                        simAutoSpeed = state.simAutoSpeed,
+                        showSimSlider = showSimSlider,
+                        onToggleSimSlider = { showSimSlider = !showSimSlider },
+                        cb = cb,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
                 }
 
                 CockpitBottomArea(
@@ -350,7 +352,7 @@ fun CockpitOverlay(
                     onClearModalsForPinRoute = {
                         showRouteDetailsSheet = false
                         showSettingsSheet = false
-                        showAiSheet = false
+                        cb.onCloseAiOverlay()
                         showSearchSheet = false
                         showMapStylePicker = false
                     }
@@ -450,7 +452,7 @@ fun CockpitOverlay(
                     .size(40.dp)
                     .background(Color(0xF04F46E5), CircleShape)
                     .border(1.5.dp, Color(0xFFA5B4FC), CircleShape)
-                    .clickable { showAiSheet = true },
+                    .clickable { cb.onOpenAiOverlay() },
                 contentAlignment = Alignment.Center
             ) {
                 Text("🤖", fontSize = 18.sp)
@@ -475,13 +477,15 @@ fun CockpitOverlay(
             )
         }
 
-        if (showAiSheet) {
+        if (state.isAiVoiceOverlayOpen) {
             AiVoiceBarOverlay(
                 aiReplyBanner = state.aiReplyBanner,
+                isListening = state.isAiListening,
+                partialText = state.aiListeningPartial,
                 settings = state.settings,
                 onUpdateSettings = cb.onUpdateSettings,
                 onStartVoice = cb.onStartVoiceCommand,
-                onClose = { showAiSheet = false }
+                onClose = cb.onCloseAiOverlay
             )
         }
 
@@ -820,15 +824,7 @@ private fun CockpitTopHud(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFF2563EB), RoundedCornerShape(10.dp))
-                        .border(1.dp, Color(0xFF60A5FA), RoundedCornerShape(10.dp))
-                        .clickable { onOpenSearchSheet() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("🔍 Tìm đường", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
+
             }
         }
 
@@ -1548,6 +1544,8 @@ private fun MapStylePickerSheet(
 @Composable
 private fun AiVoiceBarOverlay(
     aiReplyBanner: String?,
+    isListening: Boolean,
+    partialText: String,
     settings: AppSettings,
     onUpdateSettings: (AppSettings) -> Unit,
     onStartVoice: () -> Unit,
@@ -1799,12 +1797,28 @@ private fun AiVoiceBarOverlay(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.Center) {
-                Text("Thử nói ", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("\"Dẫn đường đến Bitexco\"", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .background(Color(0xD90F172A), RoundedCornerShape(20.dp))
+                    .border(1.dp, if (isListening) Color(0xFF38BDF8) else Color(0xFF334155), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                when {
+                    isListening && partialText.isNotBlank() -> {
+                        Text("🎙️ $partialText", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    isListening -> {
+                        Text("🎙️ Đang nghe lệnh của bạn...", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    else -> {
+                        Text("Thử nói ", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("\"Dẫn đường đến Bitexco\"", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
 
-            // Thanh điều khiển giọng nói dưới cùng giống hình 4
+            // Thanh điều khiển giọng nói dưới cùng giống hình 1
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1833,15 +1847,12 @@ private fun AiVoiceBarOverlay(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .background(Color(0xFF0369A1), CircleShape)
-                        .border(2.5.dp, Color(0xFF38BDF8), CircleShape)
-                        .clickable {
-                            onClose()
-                            onStartVoice()
-                        },
+                        .background(if (isListening) Color(0xFF0284C7) else Color(0xFF0369A1), CircleShape)
+                        .border(if (isListening) 3.dp else 2.dp, if (isListening) Color(0xFF7DD3FC) else Color(0xFF38BDF8), CircleShape)
+                        .clickable { onStartVoice() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("•|•|•", color = Color(0xFFBAE6FD), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(if (isListening) "●|●|●" else "•|•|•", color = Color(0xFFE0F2FE), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                 }
 
                 Column(
