@@ -364,11 +364,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var spokenTollId by remember { mutableStateOf<String?>(null) }
 
             val activeRoute = routes.getOrNull(selectedRouteIndex)
-            val (smoothLat, smoothLon) = if (!isSimulating && settings.aiGpsDenoise) {
-                kalman.update(carLat, carLon, highNoise = !settings.aiGpsLatencyReduction)
-            } else {
-                carLat to carLon
-            }
+            val smoothLat = carLat
+            val smoothLon = carLon
             val safeDistanceMeters = RoutingClient.safeFollowingDistanceMeters(speedKmh.coerceAtLeast(speedLimit))
 
             fun checkUpdate(silent: Boolean = false) {
@@ -397,9 +394,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             fun playAlertDing() {
-                if (settings.dingOnAlert && audioMode != AudioMode.MUTE) {
-                    runCatching { toneGen?.startTone(ToneGenerator.TONE_PROP_BEEP, 150) }
-                }
+                // Đã tắt tiếng bíp cảnh báo liên tục theo yêu cầu người dùng
             }
 
             fun applyVoiceProfile(profile: VoiceProfile) {
@@ -1145,7 +1140,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            var activeSpokenAlertId by remember { mutableStateOf<String?>(null) }
+            var activeSpokenAlertPoint by remember { mutableStateOf<SafetyPoint?>(null) }
             var wasOverSpeed by remember { mutableStateOf(false) }
 
             LaunchedEffect(speedKmh, speedLimit, settings.speedWarningMargin) {
@@ -1154,30 +1149,30 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     wasOverSpeed = true
                 } else if (wasOverSpeed) {
                     wasOverSpeed = false
-                    playAlertDing()
                 }
             }
 
-            LaunchedEffect(cameraAlerts, audioMode, settings.dingOnAlert, isNavigating, isSimulating, speedKmh) {
+            LaunchedEffect(cameraAlerts, audioMode, isNavigating, isSimulating, speedKmh) {
                 val isActiveDrive = isNavigating || isSimulating || speedKmh >= 5
                 if (!isActiveDrive) return@LaunchedEffect
-                val prevId = activeSpokenAlertId
-                if (prevId != null) {
-                    val still = cameraAlerts.firstOrNull { it.point.id == prevId }
-                    if (still == null || still.distanceMeters <= 30) {
-                        activeSpokenAlertId = null
-                        playAlertDing()
+                val prevPt = activeSpokenAlertPoint
+                if (prevPt != null) {
+                    val still = cameraAlerts.firstOrNull { it.point.id == prevPt.id }
+                    if (still == null || still.distanceMeters <= 35) {
+                        activeSpokenAlertPoint = null
+                        val exitMsg = buildExitVoiceAlert(prevPt)
+                        if (exitMsg != null) {
+                            speakIfAllowed(exitMsg, isAlert = true, utteranceId = "cam_exit")
+                        }
                     }
                 }
                 val first = cameraAlerts.firstOrNull()
-                if (first != null && first.distanceMeters <= 1000 && spokenAlertId != first.point.id) {
+                if (first != null && first.distanceMeters <= 600 && spokenAlertId != first.point.id) {
                     spokenAlertId = first.point.id
                     val msg = buildConciseVoiceAlert(first.point)
                     if (msg != null) {
-                        activeSpokenAlertId = first.point.id
-                        playAlertDing()
-                        aiReplyBanner = "🚨 ${first.point.title} (${first.distanceMeters}m)"
-                        speakIfAllowed(msg, isAlert = true, utteranceId = "cam")
+                        activeSpokenAlertPoint = first.point
+                        speakIfAllowed(msg, isAlert = true, utteranceId = "cam_near")
                     }
                 }
             }
@@ -1208,6 +1203,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 fun applyGpsLocation(loc: android.location.Location) {
                     if (isSimulating) return
                     val hadInitialFix = lastGpsFixMs > 0L
+                    if (hadInitialFix && loc.hasAccuracy() && loc.accuracy > 35f) {
+                        return
+                    }
                     lastGpsFixMs = System.currentTimeMillis()
                     if (isGpsSignalLost) {
                         isGpsSignalLost = false
@@ -1216,25 +1214,30 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                     val gpsSpd = if (loc.hasSpeed()) ((loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh).coerceAtLeast(0) else 0
-                    val routeForSnap = activeRoute
-                    val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
-                        RoutingClient.snapToRoute(loc.latitude, loc.longitude, routeForSnap.coordinates, maxSnapMeters = 32.0, headingDeg = if (loc.hasBearing()) loc.bearing else carBearing.toFloat())
+                    val (filteredLat, filteredLon) = if (settings.aiGpsDenoise) {
+                        kalman.update(loc.latitude, loc.longitude, highNoise = !settings.aiGpsLatencyReduction)
                     } else {
                         loc.latitude to loc.longitude
                     }
+                    val routeForSnap = activeRoute
+                    val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
+                        RoutingClient.snapToRoute(filteredLat, filteredLon, routeForSnap.coordinates, maxSnapMeters = 24.0, headingDeg = if (loc.hasBearing()) loc.bearing else carBearing.toFloat())
+                    } else {
+                        filteredLat to filteredLon
+                    }
                     val jumpMeters = RoutingClient.haversineMeters(carLat, carLon, snappedLat, snappedLon)
-                    // Bỏ bám/trôi GPS khi xe dừng tại chỗ (< 3 km/h và trôi < 8m)
-                    if (gpsSpd < 3 && jumpMeters < 8.0 && hadInitialFix) {
+                    // Bỏ trôi GPS khi xe đứng yên (< 3 km/h và lệch nhỏ hơn sai số)
+                    if (gpsSpd < 3 && jumpMeters < 6.0 && hadInitialFix) {
                         return
                     }
                     if (gpsSpd >= 10) lastMovingSpeedKmh = gpsSpd
                     targetGpsLat = snappedLat
                     targetGpsLon = snappedLon
-                    if (jumpMeters > 150.0) {
+                    if (!hadInitialFix || jumpMeters > 120.0) {
                         carLat = snappedLat
                         carLon = snappedLon
                     }
-                    if (loc.hasBearing() && gpsSpd >= 5) targetGpsBearing = loc.bearing.toDouble()
+                    if (loc.hasBearing() && gpsSpd >= 4) targetGpsBearing = loc.bearing.toDouble()
                 }
 
                 val callback = object : LocationCallback() {
@@ -1304,9 +1307,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { loc ->
                                 if (loc != null) applyGpsLocation(loc)
                             }
-                            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
-                                .setMinUpdateIntervalMillis(1000L)
-                                .setMinUpdateDistanceMeters(4f)
+                            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+                                .setMinUpdateIntervalMillis(500L)
+                                .setMinUpdateDistanceMeters(1.5f)
+                                .setWaitForAccurateLocation(true)
                                 .build()
                             client.requestLocationUpdates(req, callback, Looper.getMainLooper())
                         }
@@ -2479,19 +2483,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun buildConciseVoiceAlert(pt: SafetyPoint): String? {
         val t = pt.title.lowercase()
         return when (pt.category) {
-            SafetyCategory.CAMERA_PHAT_NGUOI -> "Phía trước có camera phạt nguội"
-            SafetyCategory.CAMERA_GIAO_THONG -> "Phía trước có camera giao thông"
-            SafetyCategory.CAMERA_TOC_DO -> if ("thường xuyên" in t || "bắn tốc độ" in t) {
-                "Khu vực thường xuyên bắn tốc độ"
-            } else {
-                "Phía trước có camera theo dõi tốc độ"
-            }
-            SafetyCategory.CAMERA_DEN_DO -> "Phía trước có camera theo dõi vượt đèn đỏ"
+            SafetyCategory.CAMERA_PHAT_NGUOI -> "Gần đến camera phạt nguội"
+            SafetyCategory.CAMERA_GIAO_THONG -> "Gần đến camera giao thông"
+            SafetyCategory.CAMERA_TOC_DO -> "Gần đến camera tốc độ"
+            SafetyCategory.CAMERA_DEN_DO -> "Gần đến camera đèn đỏ"
             SafetyCategory.BIEN_BAO -> when {
-                "hết" in t && "dân cư" in t -> "Hết khu dân cư"
-                "bắt đầu" in t && "dân cư" in t -> "Bắt đầu vào khu dân cư"
-                "dân cư" in t -> "Gần đến khu vực dân cư"
-                else -> null
+                "hết" in t && "dân cư" in t -> "Sắp hết khu dân cư"
+                "dân cư" in t -> "Gần đến khu dân cư"
+                "cấm vượt" in t -> "Gần đến biển cấm vượt"
+                "cấm quay" in t -> "Gần đến biển cấm quay đầu"
+                "thu phí" in t -> "Gần đến trạm thu phí"
+                "đường sắt" in t -> "Gần đến giao cắt đường sắt"
+                "hầm" in t -> "Gần đến hầm đường bộ"
+                pt.speedLimitKmh in 20..120 -> "Gần đến biển giới hạn tốc độ ${pt.speedLimitKmh}"
+                else -> "Gần đến biển cảnh báo giao thông"
+            }
+        }
+    }
+
+    private fun buildExitVoiceAlert(pt: SafetyPoint): String? {
+        val t = pt.title.lowercase()
+        return when (pt.category) {
+            SafetyCategory.CAMERA_PHAT_NGUOI -> "Sắp hết khu vực camera phạt nguội"
+            SafetyCategory.CAMERA_GIAO_THONG -> "Sắp hết khu vực camera giao thông"
+            SafetyCategory.CAMERA_TOC_DO -> "Sắp hết khu vực camera tốc độ"
+            SafetyCategory.CAMERA_DEN_DO -> "Sắp hết khu vực camera đèn đỏ"
+            SafetyCategory.BIEN_BAO -> when {
+                "dân cư" in t -> "Sắp hết khu dân cư"
+                "cấm vượt" in t -> "Sắp hết đoạn cấm vượt"
+                pt.speedLimitKmh in 20..120 -> "Sắp hết biển giới hạn tốc độ ${pt.speedLimitKmh}"
+                else -> "Sắp hết biển cảnh báo"
             }
         }
     }

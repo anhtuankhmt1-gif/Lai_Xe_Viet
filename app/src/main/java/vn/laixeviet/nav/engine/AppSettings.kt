@@ -68,7 +68,7 @@ data class AppSettings(
     val offlineModeEnabled: Boolean = false,
     val autoCacheRouteTiles: Boolean = true,
     // Cài đặt cảnh báo
-    val dingOnAlert: Boolean = true,
+    val dingOnAlert: Boolean = false,
     val showCameraLayer: Boolean = true,
     val vehicleType: VehicleType = VehicleType.CAR,
     val peakHourRestrictions: Boolean = true,

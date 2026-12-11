@@ -60,13 +60,21 @@ object VoiceAiAssistant {
             .replace("phat nguoi", "phat nguoi")
             .replace("hat u de", "hud")
             .replace("h u d", "hud")
-            .replace("cao toc", "cao toc")
-            .replace("tram thu phi", "tram thu phi")
             .replace("tram bot", "tram thu phi")
             .replace("cay sang", "cay xang")
             .replace("do sang", "do xang")
             .replace("tram xac", "tram sac")
             .replace("sac dien", "tram sac")
+            .replace("vi text co", "bitexco")
+            .replace("bi tech co", "bitexco")
+            .replace("bi tet co", "bitexco")
+            .replace("bao an", "bao an")
+            .replace("phan rang thap cham", "phan rang")
+            .replace("cam ranh", "cam ranh")
+            .replace("gan nhat", "gan day")
+            .replace("quanh day", "gan day")
+            .replace("cho nao", "gan day")
+            .replace("o dau", "gan day")
     }
 
     fun parseCandidatesAndRespond(
@@ -178,24 +186,28 @@ object VoiceAiAssistant {
                 AiCommand.Unmute
 
             // Nearby POI search
-            hasAny("cay xang", "tram xang", "do xang") ->
+            hasAny("cay xang", "tram xang", "do xang", "het xang", "do dau") ->
                 AiCommand.SearchNearby("fuel", "Cây xăng")
-            hasAny("tram sac", "sac dien", "sac xe", "vinfast") ->
+            hasAny("tram sac", "sac dien", "sac xe", "vinfast", "sac pin") ->
                 AiCommand.SearchNearby("charging_station", "Trạm sạc EV")
             hasAny("benh vien", "cap cuu", "phong kham", "tram y te") ->
                 AiCommand.SearchNearby("hospital", "Bệnh viện")
-            hasAny("nha thuoc", "hieu thuoc") ->
+            hasAny("nha thuoc", "hieu thuoc", "mua thuoc") ->
                 AiCommand.SearchNearby("pharmacy", "Nhà thuốc")
-            hasAny("bai do xe", "gui xe", "bai xe") ->
+            hasAny("bai do xe", "gui xe", "bai xe", "dau xe") ->
                 AiCommand.SearchNearby("parking", "Bãi đỗ xe")
-            hasAny("sua xe", "gara", "va lop", "bao duong") ->
+            hasAny("sua xe", "gara", "va lop", "bao duong", "rua xe") ->
                 AiCommand.SearchNearby("car_repair", "Gara sửa xe")
-            hasAny("quan an", "nha hang", "an uong", "quan com", "quan pho") ->
+            hasAny("quan an", "nha hang", "an uong", "quan com", "quan pho", "doi bung", "di an") ->
                 AiCommand.SearchNearby("restaurant", "Quán ăn / Nhà hàng")
-            hasAny("ca phe", "cafe", "quan nuoc") ->
+            hasAny("ca phe", "cafe", "quan nuoc", "uong nuoc", "tra sua") ->
                 AiCommand.SearchNearby("cafe", "Quán cà phê")
             hasAny("atm", "ngan hang", "rut tien") ->
                 AiCommand.SearchNearby("atm", "ATM / Ngân hàng")
+            hasAny("khach san", "nha nghi", "cho ngu", "nghi ngoi") ->
+                AiCommand.SearchNearby("hotel", "Khách sạn / Nhà nghỉ")
+            hasAny("sieu thi", "bach hoa", "cua hang tien loi", "tap hoa") ->
+                AiCommand.SearchNearby("supermarket", "Siêu thị / Cửa hàng")
 
             // Smart Contextual Q&A
             hasAny("con bao xa", "bao nhieu km nua", "may gio toi", "bao lau nua", "khi nao toi") -> {
@@ -211,7 +223,7 @@ object VoiceAiAssistant {
             hasAny("duong nao", "ten duong", "dang o dau") -> {
                 AiCommand.AnswerText("Bạn đang đi trên ${ctx.currentRoadName}, tốc độ cho phép là ${ctx.speedLimitKmh} ki lô mét trên giờ.")
             }
-            hasAny("camera", "phat nguoi", "ban toc do") -> {
+            hasAny("phia truoc co gi", "co canh bao", "canh bao phia truoc", "camera", "phat nguoi", "ban toc do") -> {
                 val reply = if (ctx.nearestCamera != null) {
                     "Phía trước ${ctx.nearestCamera.distanceMeters} mét có ${ctx.nearestCamera.point.title}."
                 } else {
@@ -261,9 +273,10 @@ object VoiceAiAssistant {
     private fun extractDestination(raw: String): String {
         var cleaned = raw.trim()
         val politeFillers = listOf(
-            "làm ơn ", "giúp tôi ", "giúp mình ", "cho tôi ", "cho mình ",
-            "mình muốn ", "tôi muốn ", "bạn ơi ", "em ơi ", "trợ lý ơi ", "hãy ",
-            "chỉ giúp ", "tìm giúp ", "mở bản đồ ", "lộ trình "
+            "alo ", "làm ơn ", "giúp tôi ", "giúp mình ", "cho tôi ", "cho mình ",
+            "cho anh ", "cho chị ", "cho em ", "tôi muốn ", "mình muốn ", "anh muốn ",
+            "bạn ơi ", "em ơi ", "trợ lý ơi ", "lái xe việt ơi ", "hãy ",
+            "chỉ giúp ", "tìm giúp ", "mở bản đồ ", "lộ trình ", "đưa tôi ", "đưa mình "
         )
         var changed = true
         while (changed) {
@@ -279,9 +292,10 @@ object VoiceAiAssistant {
             "tìm đường đến ", "tìm đường đi ", "tìm đường tới ", "tìm đường về ", "tìm đường qua ",
             "dẫn đường đến ", "dẫn đường đi ", "dẫn đường tới ", "dẫn đường về ", "dẫn đường qua ",
             "chỉ đường đến ", "chỉ đường đi ", "chỉ đường tới ", "chỉ đường về ", "chỉ đường qua ",
-            "bản đồ tới ", "bản đồ đến ", "đường đi ", "đường tới ", "đường đến ",
-            "đi đến ", "đi tới ", "đi về ", "chạy đến ", "chạy tới ", "qua ",
-            "địa chỉ ", "địa điểm ", "tới ", "đến ", "về ", "tìm "
+            "mở đường đến ", "mở đường tới ", "đưa đến ", "đưa tới ", "bản đồ tới ", "bản đồ đến ",
+            "đường đi ", "đường tới ", "đường đến ", "tìm địa chỉ ", "tìm địa điểm ",
+            "đi đến ", "đi tới ", "đi về ", "chạy đến ", "chạy tới ", "chạy về ", "qua ",
+            "địa chỉ ", "địa điểm ", "tới ", "đến ", "về ", "đi ", "tìm "
         )
         val lower = cleaned.lowercase()
         for (p in prefixes) {
@@ -290,7 +304,7 @@ object VoiceAiAssistant {
                 break
             }
         }
-        val trailingFillers = listOf(" nhé", " nha", " giúp tôi", " giúp mình", " giùm", " với", " đi", " gần đây", " quanh đây")
+        val trailingFillers = listOf(" nhé", " nha", " ạ", " được không", " giúp tôi", " giúp mình", " giùm", " với", " đi", " gần đây", " quanh đây", " ngay")
         for (t in trailingFillers) {
             if (cleaned.lowercase().endsWith(t)) {
                 cleaned = cleaned.substring(0, cleaned.length - t.length).trim()

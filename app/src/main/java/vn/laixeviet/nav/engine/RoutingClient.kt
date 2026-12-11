@@ -144,15 +144,16 @@ object RoutingClient {
         return maxTurn
     }
 
-    fun smartZoomForSpeed(speedKmh: Int, baseZoom: Double = 16.0, curveDegrees: Double = 0.0): Double {
+    fun smartZoomForSpeed(speedKmh: Int, baseZoom: Double = 16.5, curveDegrees: Double = 0.0): Double {
+        val clampedBase = baseZoom.coerceIn(15.2, 17.5)
         val speedZoom = when {
-            speedKmh <= 25 -> baseZoom
-            speedKmh <= 55 -> (baseZoom - 0.4).coerceAtLeast(13.5)
-            speedKmh <= 85 -> (baseZoom - 0.9).coerceAtLeast(13.0)
-            else -> (baseZoom - 1.4).coerceAtLeast(12.5)
+            speedKmh <= 25 -> clampedBase
+            speedKmh <= 55 -> (clampedBase - 0.35).coerceAtLeast(14.8)
+            speedKmh <= 85 -> (clampedBase - 0.75).coerceAtLeast(14.3)
+            else -> (clampedBase - 1.15).coerceAtLeast(13.8)
         }
         val curveBoost = if (curveDegrees >= 15.0) {
-            ((curveDegrees - 15.0) / 45.0).coerceIn(0.0, 1.0) * 1.35
+            ((curveDegrees - 15.0) / 45.0).coerceIn(0.0, 1.0) * 1.2
         } else 0.0
         return (speedZoom + curveBoost).coerceAtMost(18.2)
     }
@@ -209,6 +210,14 @@ object RoutingClient {
 
     private val localVietnamCatalog: List<SearchPlace> = listOf(
         SearchPlace("Phường Bảo An, Khánh Hòa", 11.5964, 108.9736, "Phan Rang – Tháp Chàm, Khánh Hòa"),
+        SearchPlace("Đường 21 Tháng 8, Bảo An", 11.5958, 108.9730, "Phường Bảo An, Phan Rang – Tháp Chàm"),
+        SearchPlace("Tháp Chàm (Ga Tháp Chàm)", 11.5996, 108.9585, "Phường Bảo An, Khánh Hòa"),
+        SearchPlace("Tháp Po Klong Garai", 11.5988, 108.9476, "Phường Đô Vinh, Phan Rang – Tháp Chàm"),
+        SearchPlace("Quảng trường 16 Tháng 4", 11.5648, 108.9912, "Phan Rang – Tháp Chàm, Khánh Hòa"),
+        SearchPlace("Bệnh viện Đa khoa Ninh Thuận", 11.5738, 108.9838, "Phan Rang – Tháp Chàm, Khánh Hòa"),
+        SearchPlace("Tòa nhà Bitexco Financial Tower", 10.7716, 106.7044, "Quận 1, TP. Hồ Chí Minh"),
+        SearchPlace("Chợ Bến Thành", 10.7725, 106.6980, "Quận 1, TP. Hồ Chí Minh"),
+        SearchPlace("Landmark 81", 10.7950, 106.7218, "Bình Thạnh, TP. Hồ Chí Minh"),
         SearchPlace("Trung tâm Phan Rang – Tháp Chàm", 11.5643, 108.9886, "Khánh Hòa"),
         SearchPlace("Biển Ninh Chữ", 11.5855, 109.0358, "Khánh Hòa"),
         SearchPlace("Vịnh Vĩnh Hy", 11.7195, 109.1965, "Khánh Hòa"),
@@ -465,37 +474,52 @@ object RoutingClient {
                 return@withContext merged
             }
         }
-        val encoded = URLEncoder.encode(q, "UTF-8")
-        val onlineResults = coroutineScope {
+        suspend fun queryOnlineOnce(rawTerm: String): List<SearchPlace> = coroutineScope {
+            val enc = URLEncoder.encode(rawTerm, "UTF-8")
             val photonJob = async {
                 val list = mutableListOf<SearchPlace>()
-                runCatching {
-                    val photonUrl = URL("https://photon.komoot.io/api/?q=$encoded&lat=$nearLat&lon=$nearLon&bbox=102.14,8.18,114.50,23.39&limit=12")
-                    val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        setRequestProperty("User-Agent", "LaiXeVietNav/2.18 (Android)")
-                        connectTimeout = 2000
-                        readTimeout = 2500
-                    }
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
-                    for (i in 0 until features.length()) {
-                        val feat = features.getJSONObject(i)
-                        val props = feat.getJSONObject("properties")
-                        val countryCode = props.optString("countrycode", "")
-                        if (countryCode.isNotBlank() && !countryCode.equals("VN", ignoreCase = true)) continue
-                        val coords = feat.getJSONObject("geometry").getJSONArray("coordinates")
-                        val lon = coords.getDouble(0)
-                        val lat = coords.getDouble(1)
-                        val title = props.optString("name", "").ifBlank { props.optString("street", "Địa điểm") }
-                        val distKm = haversineMeters(nearLat, nearLon, lat, lon) / 1000.0
-                        val sub = listOfNotNull(
-                            props.optString("district", "").takeIf { it.isNotBlank() },
-                            props.optString("city", "").takeIf { it.isNotBlank() },
-                            props.optString("state", "").takeIf { it.isNotBlank() },
-                            String.format("Cách %.1f km", distKm)
-                        ).distinct().joinToString(" · ")
-                        list.add(SearchPlace(name = title, lat = lat, lon = lon, subtitle = sub))
+                for (useBbox in listOf(true, false)) {
+                    if (list.isNotEmpty()) break
+                    runCatching {
+                        val bboxPart = if (useBbox) "&bbox=102.14,8.18,114.50,23.39" else ""
+                        val photonUrl = URL("https://photon.komoot.io/api/?q=$enc&lat=$nearLat&lon=$nearLon$bboxPart&limit=12")
+                        val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            setRequestProperty("User-Agent", "LaiXeVietNav/2.25 (Android)")
+                            setRequestProperty("Accept", "application/json")
+                            connectTimeout = 3500
+                            readTimeout = 4500
+                        }
+                        if (conn.responseCode !in 200..299) return@runCatching
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
+                        for (i in 0 until features.length()) {
+                            val feat = features.getJSONObject(i)
+                            val props = feat.getJSONObject("properties")
+                            val countryCode = props.optString("countrycode", "")
+                            if (countryCode.isNotBlank() && !countryCode.equals("VN", ignoreCase = true)) continue
+                            val coords = feat.getJSONObject("geometry").getJSONArray("coordinates")
+                            val lon = coords.getDouble(0)
+                            val lat = coords.getDouble(1)
+                            val house = props.optString("housenumber", "").trim()
+                            val street = props.optString("street", "").trim()
+                            val rawName = props.optString("name", "").trim()
+                            val title = when {
+                                rawName.isNotBlank() -> rawName
+                                house.isNotBlank() && street.isNotBlank() -> "$house $street"
+                                street.isNotBlank() -> street
+                                else -> "Địa điểm"
+                            }
+                            val distKm = haversineMeters(nearLat, nearLon, lat, lon) / 1000.0
+                            val sub = listOfNotNull(
+                                street.takeIf { it.isNotBlank() && it != title },
+                                props.optString("district", "").takeIf { it.isNotBlank() },
+                                props.optString("city", "").takeIf { it.isNotBlank() },
+                                props.optString("state", "").takeIf { it.isNotBlank() },
+                                String.format("Cách %.1f km", distKm)
+                            ).distinct().joinToString(" · ")
+                            list.add(SearchPlace(name = title, lat = lat, lon = lon, subtitle = sub))
+                        }
                     }
                 }
                 list
@@ -505,14 +529,16 @@ object RoutingClient {
                 val list = mutableListOf<SearchPlace>()
                 runCatching {
                     val nomUrl = URL(
-                        "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&addressdetails=1&dedupe=1&limit=15&q=$encoded"
+                        "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&addressdetails=1&dedupe=1&limit=15&q=$enc"
                     )
                     val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
-                        setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (contact@laixeviet.vn)")
-                        connectTimeout = 2000
-                        readTimeout = 2500
+                        setRequestProperty("User-Agent", "LaiXeVietNav/2.25 (contact@laixeviet.vn)")
+                        setRequestProperty("Accept", "application/json")
+                        connectTimeout = 3500
+                        readTimeout = 4500
                     }
+                    if (conn.responseCode !in 200..299) return@runCatching
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val arr = JSONArray(body)
                     for (i in 0 until arr.length()) {
@@ -530,6 +556,30 @@ object RoutingClient {
             }
 
             photonJob.await() + nomJob.await()
+        }
+
+        var onlineResults = queryOnlineOnce(q)
+        if (onlineResults.isEmpty()) {
+            val commaParts = q.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            val simplified = q
+                .replace(Regex("^(số|so|nhà|nha)\s+\d+[a-zA-Z0-9/-]*\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(đường|duong|phố|pho|hẻm|hem|ngõ|ngo)\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val retryQueries = buildList {
+                if (simplified.isNotBlank() && simplified != q) add(simplified)
+                if (commaParts.size >= 2) {
+                    add("${commaParts.first()}, ${commaParts.last()}")
+                    add(commaParts.drop(1).joinToString(", "))
+                }
+                if (q.contains(" ") && commaParts.size == 1) {
+                    val words = q.split(Regex("\s+")).filter { it.isNotBlank() }
+                    if (words.size >= 3) add(words.drop(1).joinToString(" "))
+                }
+            }.distinct()
+            for (rq in retryQueries) {
+                onlineResults = queryOnlineOnce(rq)
+                if (onlineResults.isNotEmpty()) break
+            }
         }
 
         fun stripAdminPrefix(s: String): String {
@@ -928,18 +978,29 @@ object RoutingClient {
 
     suspend fun fetchCurrentRoadInfo(lat: Double, lon: Double): RoadSpeedInfo? = withContext(Dispatchers.IO) {
         runCatching {
-            val query = "[out:json][timeout:5];way(around:45,$lat,$lon)[\"highway\"];out tags 10;"
-            val body = queryOverpassWithFallback(query, timeoutMs = 4500) ?: return@withContext null
-            val elements = JSONObject(body).optJSONArray("elements") ?: return@withContext null
-            val priority = listOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street")
+            val queryClose = "[out:json][timeout:5];way(around:24,$lat,$lon)[\"highway\"];out tags 12;"
+            var body = queryOverpassWithFallback(queryClose, timeoutMs = 4500)
+            var elements = body?.let { JSONObject(it).optJSONArray("elements") }
+            if (elements == null || elements.length() == 0) {
+                val queryWide = "[out:json][timeout:5];way(around:45,$lat,$lon)[\"highway\"];out tags 12;"
+                body = queryOverpassWithFallback(queryWide, timeoutMs = 4500)
+                elements = body?.let { JSONObject(it).optJSONArray("elements") }
+            }
+            if (elements == null || elements.length() == 0) return@withContext null
+
+            val ignoredWays = setOf("footway", "path", "cycleway", "steps", "pedestrian", "track", "bridleway", "corridor")
+            val priority = listOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service")
             var bestTags: JSONObject? = null
             var bestRank = Int.MAX_VALUE
             for (i in 0 until elements.length()) {
                 val tags = elements.getJSONObject(i).optJSONObject("tags") ?: continue
                 val hw = tags.optString("highway", "")
-                val rank = priority.indexOf(hw).let { if (it >= 0) it else 99 }
+                if (hw in ignoredWays) continue
+                val baseRank = priority.indexOf(hw).let { if (it >= 0) it * 2 else 50 }
+                val hasName = tags.has("name") || tags.has("name:vi") || tags.has("ref")
                 val hasMax = tags.has("maxspeed") || tags.has("maxspeed:forward")
-                val effectiveRank = if (hasMax) rank - 10 else rank
+                // Chỉ ưu tiên nhẹ (+1/-1) để đường nhánh/hẻm có maxspeed=30 không đè lên đường chính
+                val effectiveRank = baseRank - (if (hasName) 1 else 0) - (if (hasMax) 1 else 0)
                 if (effectiveRank < bestRank) {
                     bestRank = effectiveRank
                     bestTags = tags
@@ -961,7 +1022,7 @@ object RoutingClient {
             val isTunnel = tags.optString("tunnel", "") == "yes"
             val zone = (tags.optString("maxspeed:type", "") + " " + tags.optString("zone:traffic", "") + " " + rawMax).lowercase()
             val isUrban = "urban" in zone || hw in listOf("residential", "living_street", "tertiary") ||
-                (roadName.lowercase().let { it.startsWith("đường ") || it.startsWith("phố ") } && !isDual)
+                (roadName.lowercase().let { it.startsWith("đường ") || it.startsWith("phố ") || it.contains("tháng") } && !isDual)
 
             val limit = explicitMax ?: when {
                 isTunnel -> if (isUrban && !isDual) 50 else 60
@@ -979,9 +1040,9 @@ object RoutingClient {
                     else -> 80
                 }
                 hw == "tertiary" -> if (isUrban) 50 else 70
-                hw == "living_street" -> 30
-                hw in listOf("residential", "service", "unclassified") -> 40
-                else -> inferSpeedLimitKmh(roadName, 55.0)
+                hw == "living_street" || hw == "service" -> 30
+                hw in listOf("residential", "unclassified") -> 50
+                else -> inferSpeedLimitKmh(roadName, 50.0)
             }
             RoadSpeedInfo(roadName = roadName, speedLimitKmh = limit, isUrban = isUrban, highwayType = hw)
         }.getOrNull()
