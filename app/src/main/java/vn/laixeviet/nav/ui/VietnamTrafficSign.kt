@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.Dp
@@ -27,6 +28,11 @@ enum class VietnamSignKind {
     NO_OVERTAKING_START,
     NO_OVERTAKING_END,
     SAFE_DISTANCE,
+    SPEED_BUMP,
+    RAILWAY_CROSSING,
+    TUNNEL,
+    TOLL_BOOTH,
+    NO_ENTRY,
     CAMERA_PHAT_NGUOI,
     CAMERA_TOC_DO,
     CAMERA_DEN_DO,
@@ -42,16 +48,26 @@ fun resolveVietnamSignKind(point: SafetyPoint): Pair<VietnamSignKind, String> {
         SafetyCategory.CAMERA_DEN_DO -> VietnamSignKind.CAMERA_DEN_DO to ""
         SafetyCategory.CAMERA_GIAO_THONG -> VietnamSignKind.CAMERA_GIAO_THONG to ""
         SafetyCategory.BIEN_BAO -> when {
-            ("hết" in t || "kết thúc" in t || "r.421" in t) && ("khu dân cư" in t || "r.421" in t) ->
+            ("hết" in t || "kết thúc" in t || "r.421" in t) && ("khu dân cư" in t || "khu đông dân cư" in t || "r.421" in t) ->
                 VietnamSignKind.RESIDENTIAL_END to ""
-            "khu dân cư" in t || "r.420" in t ->
+            "khu dân cư" in t || "khu đông dân cư" in t || "r.420" in t ->
                 VietnamSignKind.RESIDENTIAL_START to ""
-            ("hết" in t || "kết thúc" in t || "dp.133" in t) && "cấm vượt" in t ->
+            ("hết" in t || "kết thúc" in t || "dp.133" in t || "p.133" in t) && "cấm vượt" in t ->
                 VietnamSignKind.NO_OVERTAKING_END to ""
-            "cấm vượt" in t || "p.125" in t ->
+            "cấm vượt" in t || "p.125" in t || "p.126" in t ->
                 VietnamSignKind.NO_OVERTAKING_START to ""
+            "đường cấm" in t || "cấm ô tô" in t || "p.102" in t || "p.103" in t ->
+                VietnamSignKind.NO_ENTRY to ""
             "khoảng cách" in t || "cự ly" in t || "p.121" in t ->
                 VietnamSignKind.SAFE_DISTANCE to if (point.speedLimitKmh > 0) "${point.speedLimitKmh}" else ""
+            "gờ giảm tốc" in t || "w.221" in t ->
+                VietnamSignKind.SPEED_BUMP to ""
+            "đường sắt" in t || "w.210" in t ->
+                VietnamSignKind.RAILWAY_CROSSING to ""
+            "hầm" in t || "w.240" in t ->
+                VietnamSignKind.TUNNEL to if (point.speedLimitKmh > 0) "${point.speedLimitKmh}" else ""
+            "thu phí" in t || "bot" in t ->
+                VietnamSignKind.TOLL_BOOTH to ""
             ("hết" in t || "kết thúc" in t || "dp.134" in t || "dp.135" in t) && point.speedLimitKmh > 0 ->
                 VietnamSignKind.SPEED_LIMIT_END to "${point.speedLimitKmh}"
             point.speedLimitKmh > 0 ->
@@ -104,6 +120,18 @@ fun VietnamTrafficSignIcon(
             }
         }
 
+        fun drawWarningTriangle(): Path {
+            val tri = Path().apply {
+                moveTo(cx, cy - r * 0.85f)
+                lineTo(cx + r * 0.84f, cy + r * 0.72f)
+                lineTo(cx - r * 0.84f, cy + r * 0.72f)
+                close()
+            }
+            drawPath(tri, Color(0xFFFACC15))
+            drawPath(tri, Color(0xFFDC2626), style = Stroke(width = r * 0.16f, join = StrokeJoin.Round))
+            return tri
+        }
+
         when (kind) {
             VietnamSignKind.SPEED_LIMIT_START -> {
                 drawCircle(Color.White, radius = r * 0.96f, center = Offset(cx, cy))
@@ -146,7 +174,6 @@ fun VietnamTrafficSignIcon(
                     cornerRadius = CornerRadius(w * 0.09f, w * 0.09f),
                     style = Stroke(width = w * 0.04f)
                 )
-                // White town silhouette (2 houses + tall building)
                 val baseY = top + rectH * 0.78f
                 drawRect(Color.White, Offset(left + rectW * 0.18f, baseY - rectH * 0.34f), Size(rectW * 0.18f, rectH * 0.34f))
                 drawRect(Color.White, Offset(left + rectW * 0.42f, baseY - rectH * 0.48f), Size(rectW * 0.18f, rectH * 0.48f))
@@ -173,7 +200,6 @@ fun VietnamTrafficSignIcon(
             VietnamSignKind.NO_OVERTAKING_START -> {
                 drawCircle(Color.White, radius = r * 0.96f, center = Offset(cx, cy))
                 drawCircle(Color(0xFFDC2626), radius = r * 0.84f, center = Offset(cx, cy), style = Stroke(width = r * 0.20f))
-                // Left red car, right black car
                 drawRoundRect(Color(0xFFDC2626), Offset(cx - r * 0.48f, cy - r * 0.22f), Size(r * 0.38f, r * 0.44f), CornerRadius(4f, 4f))
                 drawRoundRect(Color(0xFF0F172A), Offset(cx + r * 0.10f, cy - r * 0.22f), Size(r * 0.38f, r * 0.44f), CornerRadius(4f, 4f))
             }
@@ -189,9 +215,60 @@ fun VietnamTrafficSignIcon(
             VietnamSignKind.SAFE_DISTANCE -> {
                 drawCircle(Color.White, radius = r * 0.96f, center = Offset(cx, cy))
                 drawCircle(Color(0xFFDC2626), radius = r * 0.84f, center = Offset(cx, cy), style = Stroke(width = r * 0.20f))
-                drawRoundRect(Color(0xFF0F172A), Offset(cx - r * 0.50f, cy - r * 0.28f), Size(r * 0.30f, r * 0.26f), CornerRadius(3f, 3f))
-                drawRoundRect(Color(0xFF0F172A), Offset(cx + r * 0.20f, cy - r * 0.28f), Size(r * 0.30f, r * 0.26f), CornerRadius(3f, 3f))
-                drawLine(Color(0xFFDC2626), Offset(cx - r * 0.22f, cy + r * 0.22f), Offset(cx + r * 0.22f, cy + r * 0.22f), strokeWidth = r * 0.10f)
+                drawRoundRect(Color(0xFF0F172A), Offset(cx - r * 0.50f, cy - r * 0.32f), Size(r * 0.32f, r * 0.26f), CornerRadius(3f, 3f))
+                drawRoundRect(Color(0xFF0F172A), Offset(cx + r * 0.18f, cy - r * 0.32f), Size(r * 0.32f, r * 0.26f), CornerRadius(3f, 3f))
+                drawLine(Color(0xFFDC2626), Offset(cx - r * 0.32f, cy + r * 0.08f), Offset(cx + r * 0.32f, cy + r * 0.08f), strokeWidth = r * 0.09f, cap = StrokeCap.Round)
+                val distLabel = if (valueText.isNotBlank()) "${valueText}m" else "50m"
+                drawTextCentered(distLabel, android.graphics.Color.parseColor("#0F172A"), r * 0.40f, yOffset = r * 0.38f)
+            }
+
+            VietnamSignKind.SPEED_BUMP -> {
+                drawWarningTriangle()
+                val bump = Path().apply {
+                    moveTo(cx - r * 0.46f, cy + r * 0.46f)
+                    quadraticTo(cx - r * 0.24f, cy + r * 0.08f, cx, cy + r * 0.46f)
+                    quadraticTo(cx + r * 0.24f, cy + r * 0.08f, cx + r * 0.46f, cy + r * 0.46f)
+                    close()
+                }
+                drawPath(bump, Color(0xFF0F172A))
+            }
+
+            VietnamSignKind.RAILWAY_CROSSING -> {
+                drawWarningTriangle()
+                val sw = r * 0.09f
+                drawLine(Color(0xFF0F172A), Offset(cx - r * 0.36f, cy + r * 0.08f), Offset(cx + r * 0.36f, cy + r * 0.08f), strokeWidth = sw)
+                drawLine(Color(0xFF0F172A), Offset(cx - r * 0.40f, cy + r * 0.42f), Offset(cx + r * 0.40f, cy + r * 0.42f), strokeWidth = sw)
+                listOf(-0.26f, 0f, 0.26f).forEach { ox ->
+                    drawLine(Color(0xFF0F172A), Offset(cx + r * ox, cy - r * 0.02f), Offset(cx + r * ox, cy + r * 0.50f), strokeWidth = sw * 0.9f)
+                }
+            }
+
+            VietnamSignKind.TUNNEL -> {
+                drawWarningTriangle()
+                val arch = Path().apply {
+                    moveTo(cx - r * 0.32f, cy + r * 0.50f)
+                    lineTo(cx - r * 0.32f, cy + r * 0.14f)
+                    quadraticTo(cx, cy - r * 0.24f, cx + r * 0.32f, cy + r * 0.14f)
+                    lineTo(cx + r * 0.32f, cy + r * 0.50f)
+                    close()
+                }
+                drawPath(arch, Color(0xFF0F172A))
+            }
+
+            VietnamSignKind.TOLL_BOOTH -> {
+                val rectW = w * 0.92f
+                val rectH = h * 0.72f
+                val left = (w - rectW) / 2f
+                val top = (h - rectH) / 2f
+                drawRoundRect(Color(0xFF1D4ED8), Offset(left, top), Size(rectW, rectH), CornerRadius(w * 0.12f, w * 0.12f))
+                drawRoundRect(Color.White, Offset(left + w * 0.03f, top + w * 0.03f), Size(rectW - w * 0.06f, rectH - w * 0.06f), CornerRadius(w * 0.09f, w * 0.09f), style = Stroke(width = w * 0.04f))
+                drawTextCentered("BOT", android.graphics.Color.WHITE, r * 0.56f)
+            }
+
+            VietnamSignKind.NO_ENTRY -> {
+                drawCircle(Color.White, radius = r * 0.96f, center = Offset(cx, cy))
+                drawCircle(Color(0xFFDC2626), radius = r * 0.88f, center = Offset(cx, cy))
+                drawRoundRect(Color.White, Offset(cx - r * 0.58f, cy - r * 0.14f), Size(r * 1.16f, r * 0.28f), CornerRadius(3f, 3f))
             }
 
             VietnamSignKind.CAMERA_PHAT_NGUOI, VietnamSignKind.CAMERA_TOC_DO, VietnamSignKind.CAMERA_GIAO_THONG -> {
@@ -202,7 +279,6 @@ fun VietnamTrafficSignIcon(
                 }
                 drawCircle(Color.White, radius = r * 0.96f, center = Offset(cx, cy))
                 drawCircle(bg, radius = r * 0.84f, center = Offset(cx, cy))
-                // Camera body + lens
                 drawRoundRect(Color.White, Offset(cx - r * 0.42f, cy - r * 0.24f), Size(r * 0.58f, r * 0.48f), CornerRadius(4f, 4f))
                 val lens = Path().apply {
                     moveTo(cx + r * 0.16f, cy - r * 0.12f)
@@ -225,14 +301,7 @@ fun VietnamTrafficSignIcon(
             }
 
             VietnamSignKind.GENERAL_WARNING -> {
-                val tri = Path().apply {
-                    moveTo(cx, cy - r * 0.85f)
-                    lineTo(cx + r * 0.82f, cy + r * 0.72f)
-                    lineTo(cx - r * 0.82f, cy + r * 0.72f)
-                    close()
-                }
-                drawPath(tri, Color(0xFFFACC15))
-                drawPath(tri, Color(0xFFDC2626), style = Stroke(width = r * 0.16f))
+                drawWarningTriangle()
                 drawTextCentered(valueText.ifBlank { "!" }, android.graphics.Color.parseColor("#0F172A"), r * 0.72f, yOffset = r * 0.16f)
             }
         }

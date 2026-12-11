@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -150,7 +151,8 @@ data class CockpitUiState(
     val nextManeuverDistanceMeters: Int = -1,
     val isAiVoiceOverlayOpen: Boolean = false,
     val isAiListening: Boolean = false,
-    val aiListeningPartial: String = ""
+    val aiListeningPartial: String = "",
+    val currentStep: RouteStep? = null
 )
 
 class CockpitCallbacks(
@@ -361,16 +363,7 @@ fun CockpitOverlay(
                 )
             }
 
-            if (state.isSimulating && showSimSlider) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { showSimSlider = false }
-                )
-            }
+
 
             state.pendingCommunityPoint?.let { cpt ->
                 Column(
@@ -697,7 +690,8 @@ private fun CockpitTopHud(
                 ) {
                     TrafficManeuverSignIcon(
                         turnText = state.turnText,
-                        modifier = Modifier.size(54.dp)
+                        step = state.currentStep,
+                        modifier = Modifier.size(58.dp)
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
@@ -1150,10 +1144,17 @@ private fun CockpitBottomArea(
             }
         }
 
-        // Xe 3D đặt ngay phía trên thanh lộ trình giữa màn hình
+        // Xe 3D + bóng tròn đặt ngay phía trên thanh lộ trình giữa màn hình
         if (state.isFollowGps && !state.isNorthUp && !state.isRouteOverview && state.vehicleBitmap != null) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val vHeightDp = (74f * state.settings.vehicleIconScale).dp
+                val shadowSize = (58f * state.settings.vehicleIconScale).dp
+                Box(
+                    modifier = Modifier
+                        .size(shadowSize)
+                        .background(Color(0x3D0F172A), CircleShape)
+                        .border(1.dp, Color(0x4D38BDF8), CircleShape)
+                )
                 Image(
                     bitmap = state.vehicleBitmap.asImageBitmap(),
                     contentDescription = "Phương tiện",
@@ -1316,6 +1317,8 @@ private fun CockpitBottomArea(
                         color = Color(0xFF0EA5E9),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1323,6 +1326,8 @@ private fun CockpitBottomArea(
                         "Giới hạn ${state.speedLimitKmh} km/h · Nhấn giữ bản đồ để ghim",
                         color = Color(0xFF475569),
                         fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -3346,11 +3351,16 @@ private fun SettingsSwitchRow(label: String, checked: Boolean, onToggle: () -> U
 @Composable
 private fun TrafficManeuverSignIcon(
     turnText: String,
+    step: RouteStep? = null,
     modifier: Modifier = Modifier
 ) {
     val tl = turnText.lowercase()
     val exitMatch = Regex("lối thứ (\\d+)").find(tl)
-    val exitBadge = exitMatch?.groupValues?.getOrNull(1)
+    val exitNum = step?.roundaboutExit?.takeIf { it > 0 } ?: exitMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    val exitBadge = if (exitNum > 0) "$exitNum" else null
+    val isRoundabout = "vòng xuyến" in tl || "bùng binh" in tl ||
+        step?.maneuverType in listOf("roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary")
+
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -3359,12 +3369,13 @@ private fun TrafficManeuverSignIcon(
             val cy = h / 2f
             val r = (minOf(w, h) / 2f) - 1.5.dp.toPx()
 
-            // Biển hiệu lệnh QCVN 41:2019 (R.301 / R.303): nền xanh lam chuẩn #0057B8, viền trắng
             drawCircle(color = Color.White, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
             drawCircle(color = Color(0xFF0057B8), radius = r - 1.5.dp.toPx(), center = Offset(cx, cy))
 
-            val strokeW = w * 0.145f
-            val strokeStyle = Stroke(width = strokeW, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+            val strokeW = w * 0.135f
+            val strokeStyle = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val mutedColor = Color.White.copy(alpha = 0.34f)
+            val mutedStyle = Stroke(width = w * 0.095f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             val arrowColor = Color.White
 
             fun drawFilledTri(tip: Offset, left: Offset, right: Offset) {
@@ -3377,33 +3388,156 @@ private fun TrafficManeuverSignIcon(
                 drawPath(tri, arrowColor)
             }
 
+            fun drawArrowHeadAt(origin: Offset, canvasDeg: Float, dist: Float, headLen: Float, headHalfW: Float) {
+                val rad = Math.toRadians(canvasDeg.toDouble()).toFloat()
+                val ux = kotlin.math.cos(rad)
+                val uy = kotlin.math.sin(rad)
+                val px = -uy
+                val py = ux
+                val tip = Offset(origin.x + ux * dist, origin.y + uy * dist)
+                val baseCenter = Offset(tip.x - ux * headLen, tip.y - uy * headLen)
+                drawFilledTri(
+                    tip = tip,
+                    left = Offset(baseCenter.x + px * headHalfW, baseCenter.y + py * headHalfW),
+                    right = Offset(baseCenter.x - px * headHalfW, baseCenter.y - py * headHalfW)
+                )
+            }
+
+            fun angDiff(a: Float, b: Float): Float = kotlin.math.abs((a - b + 540f) % 360f - 180f)
+
+            val rawBranches = step?.relativeBranchesDeg.orEmpty()
+            val forwardBranches = rawBranches.filter { angDiff(it, 180f) > 25f }
+            val chosenRel = step?.chosenExitDeg
+
             when {
                 "đích" in tl || "tới nơi" in tl -> {
                     drawCircle(color = Color(0xFF10B981), radius = r * 0.52f, center = Offset(cx, cy))
                     drawCircle(color = Color.White, radius = r * 0.24f, center = Offset(cx, cy))
                 }
-                "vòng xuyến" in tl || "bùng binh" in tl -> {
-                    // Biển R.303: 3 mũi tên cong ngược chiều kim đồng hồ
-                    val ringR = r * 0.50f
-                    val ringStroke = Stroke(width = w * 0.105f, cap = StrokeCap.Butt)
-                    val angles = listOf(20f, 140f, 260f)
-                    angles.forEach { startDeg ->
-                        drawArc(
-                            color = arrowColor,
-                            startAngle = startDeg,
-                            sweepAngle = 82f,
-                            useCenter = false,
-                            topLeft = Offset(cx - ringR, cy - ringR),
-                            size = Size(ringR * 2f, ringR * 2f),
-                            style = ringStroke
-                        )
-                        val tipRad = Math.toRadians((startDeg - 6.0)).toFloat()
-                        val baseRad = Math.toRadians((startDeg + 16.0)).toFloat()
-                        val tip = Offset(cx + ringR * kotlin.math.cos(tipRad), cy + ringR * kotlin.math.sin(tipRad))
-                        val lPt = Offset(cx + (ringR + r * 0.16f) * kotlin.math.cos(baseRad), cy + (ringR + r * 0.16f) * kotlin.math.sin(baseRad))
-                        val rPt = Offset(cx + (ringR - r * 0.16f) * kotlin.math.cos(baseRad), cy + (ringR - r * 0.16f) * kotlin.math.sin(baseRad))
-                        drawFilledTri(tip, lPt, rPt)
+                isRoundabout -> {
+                    val ringR = r * 0.36f
+                    val ringCenter = Offset(cx, cy)
+                    val chosenDeg = chosenRel ?: when (exitNum) {
+                        1 -> 90f
+                        2 -> 0f
+                        3 -> -90f
+                        else -> -150f
                     }
+                    // Nhánh vào từ phía dưới
+                    drawLine(
+                        color = arrowColor,
+                        start = Offset(cx, cy + r * 0.74f),
+                        end = Offset(cx, cy + ringR),
+                        strokeWidth = w * 0.11f,
+                        cap = StrokeCap.Round
+                    )
+                    // Vòng tròn bùng binh mờ cho phần không đi qua
+                    drawCircle(
+                        color = mutedColor,
+                        radius = ringR,
+                        center = ringCenter,
+                        style = Stroke(width = w * 0.095f)
+                    )
+                    // Các lối ra thực tế (hoặc tối thiểu theo số lối ra) vẽ mờ
+                    val exitArms = forwardBranches.toMutableList()
+                    val defaults = listOf(90f, 0f, -90f, -150f, 45f)
+                    val minExits = exitNum.coerceIn(3, 5)
+                    for (d in defaults) {
+                        if (exitArms.size >= minExits) break
+                        if (exitArms.none { angDiff(it, d) < 28f }) exitArms.add(d)
+                    }
+                    if (exitArms.none { angDiff(it, chosenDeg) < 22f }) exitArms.add(chosenDeg)
+                    exitArms.forEach { armDeg ->
+                        if (angDiff(armDeg, chosenDeg) >= 20f) {
+                            val cDeg = armDeg - 90f
+                            val rad = Math.toRadians(cDeg.toDouble()).toFloat()
+                            val ux = kotlin.math.cos(rad)
+                            val uy = kotlin.math.sin(rad)
+                            drawLine(
+                                color = mutedColor,
+                                start = Offset(cx + ux * ringR, cy + uy * ringR),
+                                end = Offset(cx + ux * (r * 0.74f), cy + uy * (r * 0.74f)),
+                                strokeWidth = w * 0.09f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                    // Cung đi thực tế ngược chiều kim đồng hồ trên vòng xuyến
+                    val exitCanvasDeg = chosenDeg - 90f
+                    var sweep = (exitCanvasDeg - 90f) % 360f
+                    if (sweep > 0f) sweep -= 360f
+                    if (kotlin.math.abs(sweep) < 25f) sweep = -315f
+                    drawArc(
+                        color = arrowColor,
+                        startAngle = 90f,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        topLeft = Offset(cx - ringR, cy - ringR),
+                        size = Size(ringR * 2f, ringR * 2f),
+                        style = Stroke(width = w * 0.115f, cap = StrokeCap.Round)
+                    )
+                    // Lối ra được chọn + mũi tên chỉ hướng thực tế
+                    val exRad = Math.toRadians(exitCanvasDeg.toDouble()).toFloat()
+                    val exUx = kotlin.math.cos(exRad)
+                    val exUy = kotlin.math.sin(exRad)
+                    drawLine(
+                        color = arrowColor,
+                        start = Offset(cx + exUx * ringR, cy + exUy * ringR),
+                        end = Offset(cx + exUx * (r * 0.62f), cy + exUy * (r * 0.62f)),
+                        strokeWidth = w * 0.115f,
+                        cap = StrokeCap.Round
+                    )
+                    drawArrowHeadAt(
+                        origin = ringCenter,
+                        canvasDeg = exitCanvasDeg,
+                        dist = r * 0.84f,
+                        headLen = r * 0.25f,
+                        headHalfW = r * 0.19f
+                    )
+                }
+                forwardBranches.size >= 2 && chosenRel != null && !("quay đầu" in tl) -> {
+                    // Ngã 3, ngã 4, ngã 5 thực tế: vẽ mờ các nhánh phụ, tô trắng đậm hướng rẽ
+                    val pivot = Offset(cx, cy + r * 0.12f)
+                    drawLine(
+                        color = arrowColor,
+                        start = Offset(cx, cy + r * 0.70f),
+                        end = pivot,
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round
+                    )
+                    forwardBranches.forEach { bDeg ->
+                        if (angDiff(bDeg, chosenRel) >= 20f) {
+                            val cDeg = bDeg - 90f
+                            val rad = Math.toRadians(cDeg.toDouble()).toFloat()
+                            val ux = kotlin.math.cos(rad)
+                            val uy = kotlin.math.sin(rad)
+                            drawLine(
+                                color = mutedColor,
+                                start = pivot,
+                                end = Offset(pivot.x + ux * (r * 0.58f), pivot.y + uy * (r * 0.58f)),
+                                strokeWidth = w * 0.095f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                    val chosenCanvasDeg = chosenRel - 90f
+                    val cRad = Math.toRadians(chosenCanvasDeg.toDouble()).toFloat()
+                    val cUx = kotlin.math.cos(cRad)
+                    val cUy = kotlin.math.sin(cRad)
+                    drawLine(
+                        color = arrowColor,
+                        start = pivot,
+                        end = Offset(pivot.x + cUx * (r * 0.46f), pivot.y + cUy * (r * 0.46f)),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round
+                    )
+                    drawArrowHeadAt(
+                        origin = pivot,
+                        canvasDeg = chosenCanvasDeg,
+                        dist = r * 0.72f,
+                        headLen = r * 0.28f,
+                        headHalfW = r * 0.22f
+                    )
                 }
                 "quay đầu" in tl -> {
                     val p = Path().apply {

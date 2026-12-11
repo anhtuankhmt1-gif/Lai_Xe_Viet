@@ -159,8 +159,8 @@ class FloatingSpeedBubbleService : Service() {
 
         val d = resources.displayMetrics.density
         val pillBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#E61E293B"))
-            cornerRadius = 28 * d
+            setColor(Color.parseColor("#EB0F172A"))
+            cornerRadius = 24 * d
             setStroke((1.5f * d).toInt(), Color.parseColor("#38BDF8"))
         }
 
@@ -168,77 +168,60 @@ class FloatingSpeedBubbleService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = pillBg
-            setPadding((10 * d).toInt(), (6 * d).toInt(), (10 * d).toInt(), (6 * d).toInt())
+            setPadding((3 * d).toInt(), (3 * d).toInt(), (3 * d).toInt(), (3 * d).toInt())
         }
 
-        // Logo ứng dụng Lái Xe Việt
-        val logoSize = (30 * d).toInt()
+        // Logo ứng dụng bo tròn ôm sát đầu khung
+        val circleSize = (36 * d).toInt()
         val iconBadge = android.widget.ImageView(this).apply {
             setImageResource(vn.laixeviet.nav.R.mipmap.ic_launcher_round)
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(logoSize, logoSize).apply {
-                marginEnd = (8 * d).toInt()
-            }
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(circleSize, circleSize)
         }
 
-        // Cột tốc độ hiện tại + cảnh báo nhỏ
+        // Cột tốc độ gọn ở giữa
         val speedCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, (8 * d).toInt(), 0)
+            gravity = Gravity.CENTER
+            setPadding((8 * d).toInt(), 0, (8 * d).toInt(), 0)
         }
         speedView = TextView(this).apply {
             text = "${FloatingBubbleState.speedKmh}"
-            textSize = 18f
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
+            setIncludeFontPadding(false)
         }
         val unitView = TextView(this).apply {
             text = "km/h"
-            textSize = 9f
+            textSize = 8f
             setTextColor(Color.parseColor("#CBD5E1"))
             gravity = Gravity.CENTER
-        }
-        alertView = TextView(this).apply {
-            text = FloatingBubbleState.alertLine
-            textSize = 9f
-            setTextColor(Color.parseColor("#93C5FD"))
-            maxLines = 1
+            setIncludeFontPadding(false)
         }
         speedCol.addView(speedView)
         speedCol.addView(unitView)
-        speedCol.addView(alertView)
 
-        // Biển tròn giới hạn tốc độ viền đỏ (chuẩn Lái Xe Việt)
-        val limitSize = (38 * d).toInt()
+        // Biển tròn giới hạn tốc độ ôm tròn cuối khung
         val limitBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.WHITE)
-            setStroke((4 * d).toInt(), Color.parseColor("#EF4444"))
+            setStroke((3.5f * d).toInt(), Color.parseColor("#EF4444"))
         }
         limitView = TextView(this).apply {
             text = "${FloatingBubbleState.speedLimitKmh}"
-            textSize = 14f
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.BLACK)
             gravity = Gravity.CENTER
             background = limitBg
-            layoutParams = LinearLayout.LayoutParams(limitSize, limitSize)
-        }
-
-        val closeBtn = TextView(this).apply {
-            text = " ✕"
-            textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding((6 * d).toInt(), 0, (2 * d).toInt(), 0)
-            setOnClickListener { stopSelf() }
+            layoutParams = LinearLayout.LayoutParams(circleSize, circleSize)
         }
 
         root.addView(iconBadge)
         root.addView(speedCol)
         root.addView(limitView)
-        root.addView(closeBtn)
         container = root
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

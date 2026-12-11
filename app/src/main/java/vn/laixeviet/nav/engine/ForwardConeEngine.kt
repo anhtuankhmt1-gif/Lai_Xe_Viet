@@ -48,7 +48,10 @@ object ForwardConeEngine {
             if (dist > maxDist) return@mapNotNull null
             val bearingToPt = bearingDegrees(carLat, carLon, pt.lat, pt.lon)
             val diffToPt = angleDiff(carBearingDeg, bearingToPt)
-            val onActiveRoute = routeCoords.isNotEmpty() && isNearRoute(pt.lat, pt.lon, routeCoords, 60.0)
+            val onActiveRoute = routeCoords.isNotEmpty() && isNearRoute(pt.lat, pt.lon, routeCoords, 80.0)
+            if (routeCoords.isNotEmpty() && pt.category == SafetyCategory.BIEN_BAO && !onActiveRoute) {
+                return@mapNotNull null
+            }
 
             val sameDir = pt.bearingDeg == 0.0 ||
                 angleDiff(carBearingDeg, pt.bearingDeg) <= if (onActiveRoute) 95.0 else 75.0
@@ -60,7 +63,7 @@ object ForwardConeEngine {
                 diffToPt <= 65.0 || dist <= 60.0
             }
             if (inCone) ConeAlert(pt, dist.roundToInt()) else null
-        }.sortedBy { it.distanceMeters }.take(4)
+        }.sortedBy { it.distanceMeters }.take(6)
     }
 
     private fun isNearRoute(

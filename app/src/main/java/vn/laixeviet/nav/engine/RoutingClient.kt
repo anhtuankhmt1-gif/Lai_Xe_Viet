@@ -31,7 +31,12 @@ data class RouteStep(
     val lat: Double,
     val lon: Double,
     val speedLimitKmh: Int,
-    val lanes: List<LaneInfo> = emptyList()
+    val lanes: List<LaneInfo> = emptyList(),
+    val maneuverType: String = "",
+    val maneuverModifier: String = "",
+    val roundaboutExit: Int = 0,
+    val relativeBranchesDeg: List<Float> = emptyList(),
+    val chosenExitDeg: Float? = null
 )
 
 data class NavRoute(
@@ -654,6 +659,8 @@ object RoutingClient {
                         val type = man.optString("type", "continue")
                         val mod = man.optString("modifier", "")
                         val exitNum = man.optInt("exit", 0)
+                        val bearingBefore = man.optDouble("bearing_before", 0.0)
+                        val bearingAfter = man.optDouble("bearing_after", 0.0)
                         val rawRoad = st.optString("name", "")
                         val road = rawRoad.ifBlank { "Đường phía trước" }
                         if (rawRoad.isNotBlank() && !majorRoads.contains(rawRoad) && majorRoads.size < 4) {
@@ -664,8 +671,12 @@ object RoutingClient {
                         val avgSpd = (dist / dur) * 3.6
                         val parsedLanes = mutableListOf<LaneInfo>()
                         val interArr = st.optJSONArray("intersections")
+                        val branchesDeg = mutableListOf<Float>()
+                        var chosenDeg: Float? = null
+                        val isRoundaboutStep = type in listOf("roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary")
                         if (interArr != null && interArr.length() > 0) {
-                            val lanesArr = interArr.getJSONObject(0).optJSONArray("lanes")
+                            val inter0 = interArr.getJSONObject(0)
+                            val lanesArr = inter0.optJSONArray("lanes")
                             if (lanesArr != null) {
                                 for (li in 0 until lanesArr.length()) {
                                     val laneObj = lanesArr.getJSONObject(li)
@@ -674,6 +685,48 @@ object RoutingClient {
                                     parsedLanes.add(LaneInfo(inds, laneObj.optBoolean("valid", false)))
                                 }
                             }
+                            if (isRoundaboutStep) {
+                                val chosenRel = ((bearingAfter - bearingBefore + 540.0) % 360.0 - 180.0).toFloat()
+                                chosenDeg = chosenRel
+                                for (ii in 0 until interArr.length()) {
+                                    val interObj = interArr.getJSONObject(ii)
+                                    val bArr = interObj.optJSONArray("bearings") ?: continue
+                                    val inI = interObj.optInt("in", -1)
+                                    for (bi in 0 until bArr.length()) {
+                                        if (bi == inI) continue
+                                        val rel = ((bArr.getDouble(bi) - bearingBefore + 540.0) % 360.0 - 180.0).toFloat()
+                                        if (branchesDeg.none { kotlin.math.abs((it - rel + 540f) % 360f - 180f) < 22f }) {
+                                            branchesDeg.add(rel)
+                                        }
+                                    }
+                                }
+                                if (branchesDeg.none { kotlin.math.abs((it - chosenRel + 540f) % 360f - 180f) < 22f }) {
+                                    branchesDeg.add(chosenRel)
+                                }
+                            } else {
+                                val bArr = inter0.optJSONArray("bearings")
+                                val inI = inter0.optInt("in", -1)
+                                val outI = inter0.optInt("out", -1)
+                                val fwdRef = if (inI >= 0 && bArr != null && inI < bArr.length()) {
+                                    (bArr.getDouble(inI) + 180.0) % 360.0
+                                } else {
+                                    bearingBefore
+                                }
+                                if (bArr != null) {
+                                    for (bi in 0 until bArr.length()) {
+                                        if (bi == inI) continue
+                                        val rel = ((bArr.getDouble(bi) - fwdRef + 540.0) % 360.0 - 180.0).toFloat()
+                                        branchesDeg.add(rel)
+                                    }
+                                }
+                                chosenDeg = if (outI >= 0 && bArr != null && outI < bArr.length()) {
+                                    ((bArr.getDouble(outI) - fwdRef + 540.0) % 360.0 - 180.0).toFloat()
+                                } else {
+                                    ((bearingAfter - bearingBefore + 540.0) % 360.0 - 180.0).toFloat()
+                                }
+                            }
+                        } else if (isRoundaboutStep) {
+                            chosenDeg = ((bearingAfter - bearingBefore + 540.0) % 360.0 - 180.0).toFloat()
                         }
                         stepsList.add(
                             RouteStep(
@@ -683,7 +736,12 @@ object RoutingClient {
                                 lat = loc.getDouble(1),
                                 lon = loc.getDouble(0),
                                 speedLimitKmh = inferSpeedLimitKmh(road, avgSpd),
-                                lanes = parsedLanes
+                                lanes = parsedLanes,
+                                maneuverType = type,
+                                maneuverModifier = mod,
+                                roundaboutExit = exitNum,
+                                relativeBranchesDeg = branchesDeg,
+                                chosenExitDeg = chosenDeg
                             )
                         )
                     }
@@ -894,6 +952,7 @@ object RoutingClient {
 
     fun extractRouteTrafficSigns(route: NavRoute): List<SafetyPoint> {
         val out = mutableListOf<SafetyPoint>()
+        val routeTag = "${route.destinationName.hashCode()}_${route.totalDistanceMeters}_${route.steps.size}"
         var lastLimit = route.steps.firstOrNull()?.speedLimitKmh ?: 50
         route.steps.forEachIndexed { idx, st ->
             val rn = st.roadName.lowercase()
@@ -906,7 +965,7 @@ object RoutingClient {
                 lastLimit = st.speedLimitKmh
                 out.add(
                     SafetyPoint(
-                        id = "route_sign_${route.destinationName.hashCode()}_$idx",
+                        id = "route_sign_${routeTag}_$idx",
                         title = title,
                         lat = st.lat,
                         lon = st.lon,
@@ -919,7 +978,7 @@ object RoutingClient {
             if (st.speedLimitKmh >= 80 && idx % 4 == 1) {
                 out.add(
                     SafetyPoint(
-                        id = "route_dist_${route.destinationName.hashCode()}_$idx",
+                        id = "route_dist_${routeTag}_$idx",
                         title = "📏 Đoạn đường đo khoảng cách an toàn (${safeFollowingDistanceMeters(st.speedLimitKmh)}m)",
                         lat = st.lat,
                         lon = st.lon,
@@ -931,7 +990,7 @@ object RoutingClient {
             } else if ("cầu" in rn || "đèo" in rn || "hầm" in rn) {
                 out.add(
                     SafetyPoint(
-                        id = "route_nopass_${route.destinationName.hashCode()}_$idx",
+                        id = "route_nopass_${routeTag}_$idx",
                         title = "⚠️ Đoạn đường cấm vượt (${st.roadName})",
                         lat = st.lat,
                         lon = st.lon,

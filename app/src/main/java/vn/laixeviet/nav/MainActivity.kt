@@ -470,7 +470,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 if (allowed) {
                     runCatching {
-                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                        val qMode = if (isAlert || tts?.isSpeaking == true) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+                        tts?.speak(text, qMode, null, utteranceId)
                     }
                 }
             }
@@ -530,7 +531,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
-            val cameraAlerts = remember(smoothLat, smoothLon, carBearing, speedKmh, enabledSafetyPoints, activeRoute) {
+            val allConeAlerts = remember(smoothLat, smoothLon, carBearing, speedKmh, enabledSafetyPoints, activeRoute) {
                 ForwardConeEngine.scan(
                     carLat = smoothLat,
                     carLon = smoothLon,
@@ -538,8 +539,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     speedKmh = speedKmh,
                     points = enabledSafetyPoints,
                     routeCoords = activeRoute?.coordinates.orEmpty()
-                ).take(2)
+                )
             }
+            val cameraAlerts = remember(allConeAlerts) { allConeAlerts.take(2) }
 
             val nearestToll = remember(smoothLat, smoothLon, settings.showTollAlerts) {
                 if (!settings.showTollAlerts) null
@@ -1094,11 +1096,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             LaunchedEffect(activeRoute) {
-                val r = activeRoute ?: return@LaunchedEffect
-                val routeSigns = RoutingClient.extractRouteTrafficSigns(r)
-                if (routeSigns.isNotEmpty()) {
-                    safetyPoints = (safetyPoints + routeSigns).distinctBy { it.id }
+                activeSignOverrideLimit = null
+                activeSignOverrideLat = 0.0
+                activeSignOverrideLon = 0.0
+                val cleaned = safetyPoints.filterNot {
+                    it.id.startsWith("route_sign_") ||
+                        it.id.startsWith("route_dist_") ||
+                        it.id.startsWith("route_nopass_")
                 }
+                val r = activeRoute
+                if (r == null) {
+                    if (cleaned.size != safetyPoints.size) safetyPoints = cleaned
+                    return@LaunchedEffect
+                }
+                val routeSigns = RoutingClient.extractRouteTrafficSigns(r)
+                safetyPoints = (cleaned + routeSigns).distinctBy { it.id }
                 val osmRoutePts = RoutingClient.fetchOverpassSafetyPointsForRoute(r)
                 if (osmRoutePts.isNotEmpty()) {
                     safetyPoints = (safetyPoints + osmRoutePts).distinctBy { it.id }
@@ -1134,8 +1146,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     .filter { it.second <= 1500 }
                     .minByOrNull { it.second }
             }
-            val upcomingSpeedSign = remember(cameraAlerts) {
-                cameraAlerts.firstOrNull {
+            val upcomingSpeedSign = remember(allConeAlerts) {
+                allConeAlerts.firstOrNull {
                     (it.point.category == SafetyCategory.BIEN_BAO || it.point.category == SafetyCategory.CAMERA_TOC_DO) &&
                         it.point.speedLimitKmh > 0 && it.distanceMeters <= 1200
                 }
@@ -1175,17 +1187,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(cameraAlerts) {
-                val passed = cameraAlerts.firstOrNull { it.distanceMeters <= 75 }
-                    ?: safetyPoints
-                        .filter {
-                            (it.category == SafetyCategory.BIEN_BAO || it.category == SafetyCategory.CAMERA_TOC_DO) &&
-                                it.speedLimitKmh > 0
-                        }
-                        .map { it to RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
-                        .filter { it.second <= 85.0 }
-                        .minByOrNull { it.second }
-                        ?.let { ConeAlert(it.first, it.second.toInt()) }
+            LaunchedEffect(allConeAlerts, activeRoute) {
+                val rCoords = activeRoute?.coordinates.orEmpty()
+                val passed = allConeAlerts.firstOrNull {
+                    it.distanceMeters <= 75 &&
+                        (it.point.category == SafetyCategory.BIEN_BAO || it.point.category == SafetyCategory.CAMERA_TOC_DO)
+                } ?: enabledSafetyPoints
+                    .filter { pt ->
+                        (pt.category == SafetyCategory.BIEN_BAO || pt.category == SafetyCategory.CAMERA_TOC_DO) &&
+                            pt.speedLimitKmh > 0 &&
+                            (rCoords.isEmpty() || pt.category != SafetyCategory.BIEN_BAO ||
+                                RoutingClient.minDistanceToRouteSegmentsMeters(pt.lat, pt.lon, rCoords) <= 80.0)
+                    }
+                    .map { it to RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) }
+                    .filter { it.second <= 85.0 }
+                    .minByOrNull { it.second }
+                    ?.let { ConeAlert(it.first, it.second.toInt()) }
                 if (passed != null) {
                     val t = passed.point.title.lowercase()
                     if ("hết" in t || "kết thúc" in t || "dp.134" in t || "r.421" in t) {
@@ -1280,8 +1297,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                 }
-                val first = cameraAlerts.firstOrNull()
-                if (first != null && first.distanceMeters <= 600 && spokenAlertId != first.point.id) {
+                val camFirst = cameraAlerts.firstOrNull {
+                    it.point.category != SafetyCategory.BIEN_BAO && it.distanceMeters <= 650 && spokenAlertId != it.point.id
+                }
+                val first = camFirst ?: cameraAlerts.firstOrNull { it.distanceMeters <= 600 && spokenAlertId != it.point.id }
+                if (first != null) {
                     spokenAlertId = first.point.id
                     val msg = buildConciseVoiceAlert(first.point)
                     if (msg != null) {
@@ -1491,7 +1511,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (curScreen != null) {
                             val errY = desiredCarY - curScreen.y
                             if (kotlin.math.abs(errY) >= 6f) {
-                                val step = errY * 0.08 * Math.pow(2.0, 16.0 - mapZoomLevel)
+                                val step = errY * 0.45 * Math.pow(2.0, 16.0 - mapZoomLevel)
                                 lookAheadMeters = (lookAheadMeters + step).coerceIn(10.0, 6000.0)
                             }
                         }
@@ -1879,7 +1899,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 style.addImage("icon-bien-bao", buildSafetyIconBitmap(SafetyCategory.BIEN_BAO))
                 listOf(20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120).forEach { spd ->
                     style.addImage("icon-speed-$spd", buildSpeedSignBitmap(spd))
+                    style.addImage("icon-speed-end-$spd", buildQcvnSignBitmap(VietnamSignKind.SPEED_LIMIT_END, spd))
                 }
+                style.addImage("icon-kdc-start", buildQcvnSignBitmap(VietnamSignKind.RESIDENTIAL_START))
+                style.addImage("icon-kdc-end", buildQcvnSignBitmap(VietnamSignKind.RESIDENTIAL_END))
+                style.addImage("icon-no-overtake", buildQcvnSignBitmap(VietnamSignKind.NO_OVERTAKING_START))
+                style.addImage("icon-no-overtake-end", buildQcvnSignBitmap(VietnamSignKind.NO_OVERTAKING_END))
+                style.addImage("icon-safe-distance", buildQcvnSignBitmap(VietnamSignKind.SAFE_DISTANCE))
+                style.addImage("icon-warn-bump", buildQcvnSignBitmap(VietnamSignKind.SPEED_BUMP))
+                style.addImage("icon-warn-rail", buildQcvnSignBitmap(VietnamSignKind.RAILWAY_CROSSING))
+                style.addImage("icon-warn-tunnel", buildQcvnSignBitmap(VietnamSignKind.TUNNEL))
+                style.addImage("icon-toll-booth", buildQcvnSignBitmap(VietnamSignKind.TOLL_BOOTH))
+                style.addImage("icon-no-entry", buildQcvnSignBitmap(VietnamSignKind.NO_ENTRY))
                 listOf(
                     Triple("cam-phat-nguoi-src", "cam-phat-nguoi-layer", "icon-cam-phat-nguoi"),
                     Triple("cam-toc-do-src", "cam-toc-do-layer", "icon-cam-toc-do"),
@@ -1944,10 +1975,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val initMapCarScale = (74f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
                     PropertyFactory.visibility(initVis),
-                    PropertyFactory.circleRadius(22f * settings.vehicleIconScale),
-                    PropertyFactory.circleColor("#38BDF8"),
-                    PropertyFactory.circleOpacity(0.20f),
-                    PropertyFactory.circleTranslate(arrayOf(0f, -22f))
+                    PropertyFactory.circleRadius(24f * settings.vehicleIconScale),
+                    PropertyFactory.circleColor("#0F172A"),
+                    PropertyFactory.circleOpacity(0.26f)
                 ))
                 style.addLayer(SymbolLayer("car-layer", "car-source").withProperties(
                     PropertyFactory.visibility(initVis),
@@ -2043,24 +2073,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            var lastTurnSpokenKey by remember { mutableStateOf("") }
-            LaunchedEffect(isNavigating, currentStepIndex, nextManeuverDistMeters, turnText, settings.turnAnnounceMeters) {
+            val spokenTurnKeys = remember { mutableSetOf<String>() }
+            LaunchedEffect(activeRoute, isNavigating) {
+                spokenTurnKeys.clear()
+            }
+            LaunchedEffect(isNavigating, activeRoute, currentStepIndex, nextManeuverDistMeters, turnText, settings.turnAnnounceMeters) {
                 if (!isNavigating || activeRoute == null || nextManeuverDistMeters < 0) {
-                    if (!isNavigating) lastTurnSpokenKey = ""
                     return@LaunchedEffect
                 }
+                val nearTrigger = settings.turnAnnounceMeters.coerceAtLeast(85)
                 val bucket = when {
-                    nextManeuverDistMeters <= settings.turnAnnounceMeters -> "now"
-                    nextManeuverDistMeters in (settings.turnAnnounceMeters + 1)..220 -> "near"
-                    nextManeuverDistMeters >= 350 -> "far"
+                    nextManeuverDistMeters <= nearTrigger -> "now"
+                    nextManeuverDistMeters in (nearTrigger + 1)..260 -> "near"
+                    nextManeuverDistMeters >= 400 -> "far"
                     else -> ""
                 }
                 if (bucket.isNotEmpty()) {
                     val key = "${currentStepIndex}_$bucket"
-                    if (key != lastTurnSpokenKey) {
-                        lastTurnSpokenKey = key
+                    if (spokenTurnKeys.add(key)) {
                         val spoken = when (bucket) {
-                            "now" -> turnText
+                            "now" -> if (nextManeuverDistMeters > 25) "Sắp tới, $turnText" else turnText
                             "near" -> "Còn $nextManeuverDistMeters mét, $turnText"
                             else -> {
                                 val distSay = if (nextManeuverDistMeters >= 1000) {
@@ -2110,8 +2142,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 map.uiSettings.isZoomGesturesEnabled = true
                                 map.uiSettings.isTiltGesturesEnabled = true
                                 map.uiSettings.isRotateGesturesEnabled = true
+                                var gestureWasFollow = false
+                                var gestureStartZoom = mapZoomLevel
                                 map.addOnCameraIdleListener {
-                                    mapZoomLevel = map.cameraPosition.zoom
+                                    val newZ = map.cameraPosition.zoom
+                                    if (gestureWasFollow && kotlin.math.abs(newZ - gestureStartZoom) > 0.08) {
+                                        gestureWasFollow = false
+                                        manualZoomUntilMs = System.currentTimeMillis() + 15000L
+                                        lookAheadMeters = (lookAheadMeters * Math.pow(2.0, gestureStartZoom - newZ)).coerceIn(10.0, 6000.0)
+                                        mapZoomLevel = newZ
+                                        isFollowGps = true
+                                        syncCarAndCamera(carLat, carLon, carBearing, true)
+                                    } else {
+                                        gestureWasFollow = false
+                                        mapZoomLevel = newZ
+                                    }
                                     map.cameraPosition.target?.let { tgt ->
                                         mapViewportLat = tgt.latitude
                                         mapViewportLon = tgt.longitude
@@ -2119,6 +2164,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 }
                                 map.addOnCameraMoveStartedListener { reason ->
                                     if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                                        gestureWasFollow = isFollowGps
+                                        gestureStartZoom = map.cameraPosition.zoom
                                         isFollowGps = false
                                     }
                                 }
@@ -2217,6 +2264,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         estimatedTollCount = estTollCount,
                         estimatedTollVnd = estTollVnd,
                         nextManeuverDistanceMeters = nextManeuverDistMeters,
+                        currentStep = currentStep,
                         isAiVoiceOverlayOpen = isAiVoiceOverlayOpen,
                         isAiListening = isAiListening,
                         aiListeningPartial = aiListeningPartial
@@ -2348,35 +2396,40 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         onToggleHud = { isHudMode = !isHudMode },
                         onToggleFollowGps = {
                         mapRef?.cancelTransitions()
-                        isRouteOverview = false
-                        isFollowGps = true
-                        isNorthUp = false
-                        manualZoomUntilMs = 0L
-                        val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
-                        mapZoomLevel = targetZ
-                        lookAheadMeters = (220.0 * Math.pow(2.0, 17.2 - targetZ)).coerceIn(40.0, 2500.0)
-                        @SuppressLint("MissingPermission")
-                        val hasLoc = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        if (!isSimulating && hasLoc) {
-                            runCatching {
-                                fusedLocationClient?.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)?.addOnSuccessListener { loc ->
-                                    if (loc != null) {
-                                        carLat = loc.latitude
-                                        carLon = loc.longitude
-                                        targetGpsLat = loc.latitude
-                                        targetGpsLon = loc.longitude
-                                        if (loc.hasBearing()) {
-                                            carBearing = loc.bearing.toDouble()
-                                            targetGpsBearing = carBearing
+                        if (isFollowGps) {
+                            isFollowGps = false
+                            syncCarAndCamera(carLat, carLon, carBearing, false)
+                        } else {
+                            isRouteOverview = false
+                            isFollowGps = true
+                            isNorthUp = false
+                            manualZoomUntilMs = 0L
+                            val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
+                            val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
+                            mapZoomLevel = targetZ
+                            lookAheadMeters = (220.0 * Math.pow(2.0, 17.2 - targetZ)).coerceIn(40.0, 2500.0)
+                            @SuppressLint("MissingPermission")
+                            val hasLoc = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                            if (!isSimulating && hasLoc) {
+                                runCatching {
+                                    fusedLocationClient?.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)?.addOnSuccessListener { loc ->
+                                        if (loc != null) {
+                                            carLat = loc.latitude
+                                            carLon = loc.longitude
+                                            targetGpsLat = loc.latitude
+                                            targetGpsLon = loc.longitude
+                                            if (loc.hasBearing()) {
+                                                carBearing = loc.bearing.toDouble()
+                                                targetGpsBearing = carBearing
+                                            }
+                                            syncCarAndCamera(loc.latitude, loc.longitude, carBearing, true)
                                         }
-                                        syncCarAndCamera(loc.latitude, loc.longitude, carBearing, true)
                                     }
                                 }
                             }
+                            syncCarAndCamera(carLat, carLon, carBearing, true)
                         }
-                        syncCarAndCamera(carLat, carLon, carBearing, true)
                     },
                         onResetNorth = {
                         isNorthUp = !isNorthUp
@@ -2395,13 +2448,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     },
                         onZoomIn = {
                         manualZoomUntilMs = System.currentTimeMillis() + 15000L
-                        mapZoomLevel = (mapZoomLevel + 1.5).coerceIn(4.0, 21.0)
-                        mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
+                        val oldZ = mapZoomLevel
+                        val newZ = (oldZ + 1.5).coerceIn(4.0, 21.0)
+                        mapZoomLevel = newZ
+                        if (isFollowGps) {
+                            lookAheadMeters = (lookAheadMeters * Math.pow(2.0, oldZ - newZ)).coerceIn(10.0, 6000.0)
+                            syncCarAndCamera(carLat, carLon, carBearing, true)
+                        } else {
+                            mapRef?.animateCamera(CameraUpdateFactory.zoomTo(newZ), 250)
+                        }
                     },
                         onZoomOut = {
                         manualZoomUntilMs = System.currentTimeMillis() + 15000L
-                        mapZoomLevel = (mapZoomLevel - 1.5).coerceIn(4.0, 21.0)
-                        mapRef?.animateCamera(CameraUpdateFactory.zoomTo(mapZoomLevel), 250)
+                        val oldZ = mapZoomLevel
+                        val newZ = (oldZ - 1.5).coerceIn(4.0, 21.0)
+                        mapZoomLevel = newZ
+                        if (isFollowGps) {
+                            lookAheadMeters = (lookAheadMeters * Math.pow(2.0, oldZ - newZ)).coerceIn(10.0, 6000.0)
+                            syncCarAndCamera(carLat, carLon, carBearing, true)
+                        } else {
+                            mapRef?.animateCamera(CameraUpdateFactory.zoomTo(newZ), 250)
+                        }
                     },
                         onCycleMapStyle = {
                         val next = when (settings.mapStyleMode) {
@@ -2963,10 +3030,199 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return bmp
     }
 
+    private fun buildQcvnSignBitmap(kind: VietnamSignKind, speedKmh: Int = 0): Bitmap {
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+
+        fun drawWarnTri() {
+            val tri = Path().apply {
+                moveTo(cx, 6f)
+                lineTo(size - 6f, size - 8f)
+                lineTo(6f, size - 8f)
+                close()
+            }
+            paint.color = android.graphics.Color.parseColor("#FACC15")
+            paint.style = Paint.Style.FILL
+            canvas.drawPath(tri, paint)
+            paint.color = android.graphics.Color.parseColor("#DC2626")
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 5f
+            paint.strokeJoin = Paint.Join.ROUND
+            canvas.drawPath(tri, paint)
+            paint.style = Paint.Style.FILL
+        }
+
+        when (kind) {
+            VietnamSignKind.SPEED_LIMIT_END -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, cy, 29f, paint)
+                paint.color = android.graphics.Color.parseColor("#334155")
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 3f
+                canvas.drawCircle(cx, cy, 27f, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = android.graphics.Color.parseColor("#64748B")
+                paint.textAlign = Paint.Align.CENTER
+                paint.isFakeBoldText = true
+                paint.textSize = if (speedKmh >= 100) 20f else 24f
+                val fm = paint.fontMetrics
+                canvas.drawText(if (speedKmh > 0) "$speedKmh" else "50", cx, cy - (fm.ascent + fm.descent) / 2f, paint)
+                paint.color = android.graphics.Color.parseColor("#1E293B")
+                paint.strokeWidth = 2.6f
+                listOf(-8f, -2.5f, 2.5f, 8f).forEach { off ->
+                    canvas.drawLine(cx - 17f + off, cy + 17f + off * 0.4f, cx + 17f + off, cy - 17f + off * 0.4f, paint)
+                }
+            }
+            VietnamSignKind.RESIDENTIAL_START, VietnamSignKind.RESIDENTIAL_END -> {
+                paint.color = android.graphics.Color.parseColor("#1D4ED8")
+                canvas.drawRoundRect(RectF(4f, 12f, 60f, 52f), 7f, 7f, paint)
+                paint.color = android.graphics.Color.WHITE
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2.5f
+                canvas.drawRoundRect(RectF(6f, 14f, 58f, 50f), 5f, 5f, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawRect(14f, 30f, 24f, 43f, paint)
+                canvas.drawRect(27f, 23f, 37f, 43f, paint)
+                canvas.drawRect(40f, 32f, 50f, 43f, paint)
+                val roof = Path().apply { moveTo(39f, 33f); lineTo(45f, 24f); lineTo(51f, 33f); close() }
+                canvas.drawPath(roof, paint)
+                if (kind == VietnamSignKind.RESIDENTIAL_END) {
+                    paint.color = android.graphics.Color.parseColor("#EF4444")
+                    paint.strokeWidth = 5.5f
+                    paint.strokeCap = Paint.Cap.ROUND
+                    canvas.drawLine(9f, 47f, 55f, 17f, paint)
+                }
+            }
+            VietnamSignKind.NO_OVERTAKING_START -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, cy, 29f, paint)
+                paint.color = android.graphics.Color.parseColor("#DC2626")
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 6.5f
+                canvas.drawCircle(cx, cy, 24.5f, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawRoundRect(RectF(17f, 24f, 29f, 40f), 3f, 3f, paint)
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawRoundRect(RectF(35f, 24f, 47f, 40f), 3f, 3f, paint)
+            }
+            VietnamSignKind.NO_OVERTAKING_END -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, cy, 29f, paint)
+                paint.color = android.graphics.Color.parseColor("#334155")
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 3f
+                canvas.drawCircle(cx, cy, 27f, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = android.graphics.Color.parseColor("#64748B")
+                canvas.drawRoundRect(RectF(17f, 24f, 29f, 40f), 3f, 3f, paint)
+                canvas.drawRoundRect(RectF(35f, 24f, 47f, 40f), 3f, 3f, paint)
+                paint.color = android.graphics.Color.parseColor("#1E293B")
+                paint.strokeWidth = 2.6f
+                listOf(-8f, -2.5f, 2.5f, 8f).forEach { off ->
+                    canvas.drawLine(cx - 17f + off, cy + 17f + off * 0.4f, cx + 17f + off, cy - 17f + off * 0.4f, paint)
+                }
+            }
+            VietnamSignKind.SAFE_DISTANCE -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, cy, 29f, paint)
+                paint.color = android.graphics.Color.parseColor("#DC2626")
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 6.5f
+                canvas.drawCircle(cx, cy, 24.5f, paint)
+                paint.style = Paint.Style.FILL
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                canvas.drawRoundRect(RectF(17f, 21f, 27f, 30f), 2.5f, 2.5f, paint)
+                canvas.drawRoundRect(RectF(37f, 21f, 47f, 30f), 2.5f, 2.5f, paint)
+                paint.color = android.graphics.Color.parseColor("#DC2626")
+                paint.strokeWidth = 3f
+                canvas.drawLine(22f, 36f, 42f, 36f, paint)
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                paint.textAlign = Paint.Align.CENTER
+                paint.isFakeBoldText = true
+                paint.textSize = 13f
+                canvas.drawText("50m", cx, 49f, paint)
+            }
+            VietnamSignKind.SPEED_BUMP -> {
+                drawWarnTri()
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                val bump = Path().apply {
+                    moveTo(18f, 47f)
+                    quadTo(25f, 34f, 32f, 47f)
+                    quadTo(39f, 34f, 46f, 47f)
+                    close()
+                }
+                canvas.drawPath(bump, paint)
+            }
+            VietnamSignKind.RAILWAY_CROSSING -> {
+                drawWarnTri()
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                paint.strokeWidth = 3f
+                canvas.drawLine(21f, 36f, 43f, 36f, paint)
+                canvas.drawLine(19f, 46f, 45f, 46f, paint)
+                listOf(24f, 32f, 40f).forEach { x -> canvas.drawLine(x, 32f, x, 49f, paint) }
+            }
+            VietnamSignKind.TUNNEL -> {
+                drawWarnTri()
+                paint.color = android.graphics.Color.parseColor("#0F172A")
+                val arch = Path().apply {
+                    moveTo(22f, 48f); lineTo(22f, 36f)
+                    quadTo(cx, 24f, 42f, 36f)
+                    lineTo(42f, 48f); close()
+                }
+                canvas.drawPath(arch, paint)
+            }
+            VietnamSignKind.TOLL_BOOTH -> {
+                paint.color = android.graphics.Color.parseColor("#1D4ED8")
+                canvas.drawRoundRect(RectF(5f, 11f, 59f, 53f), 7f, 7f, paint)
+                paint.color = android.graphics.Color.WHITE
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2.5f
+                canvas.drawRoundRect(RectF(7f, 13f, 57f, 51f), 5f, 5f, paint)
+                paint.style = Paint.Style.FILL
+                paint.textAlign = Paint.Align.CENTER
+                paint.isFakeBoldText = true
+                paint.textSize = 18f
+                val fm = paint.fontMetrics
+                canvas.drawText("BOT", cx, cy - (fm.ascent + fm.descent) / 2f, paint)
+            }
+            VietnamSignKind.NO_ENTRY -> {
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawCircle(cx, cy, 29f, paint)
+                paint.color = android.graphics.Color.parseColor("#DC2626")
+                canvas.drawCircle(cx, cy, 26f, paint)
+                paint.color = android.graphics.Color.WHITE
+                canvas.drawRoundRect(RectF(14f, 27f, 50f, 37f), 2.5f, 2.5f, paint)
+            }
+            else -> return buildSafetyIconBitmap(SafetyCategory.BIEN_BAO)
+        }
+        return bmp
+    }
+
     private fun buildBienBaoFeatureCollection(points: List<SafetyPoint>): String {
         val allowedSpeeds = setOf(20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120)
         val features = points.joinToString(",") { pt ->
-            val iconId = if (pt.speedLimitKmh in allowedSpeeds) "icon-speed-${pt.speedLimitKmh}" else "icon-bien-bao"
+            val (kind, _) = resolveVietnamSignKind(pt)
+            val iconId = when (kind) {
+                VietnamSignKind.RESIDENTIAL_START -> "icon-kdc-start"
+                VietnamSignKind.RESIDENTIAL_END -> "icon-kdc-end"
+                VietnamSignKind.NO_OVERTAKING_START -> "icon-no-overtake"
+                VietnamSignKind.NO_OVERTAKING_END -> "icon-no-overtake-end"
+                VietnamSignKind.SAFE_DISTANCE -> "icon-safe-distance"
+                VietnamSignKind.SPEED_BUMP -> "icon-warn-bump"
+                VietnamSignKind.RAILWAY_CROSSING -> "icon-warn-rail"
+                VietnamSignKind.TUNNEL -> "icon-warn-tunnel"
+                VietnamSignKind.TOLL_BOOTH -> "icon-toll-booth"
+                VietnamSignKind.NO_ENTRY -> "icon-no-entry"
+                VietnamSignKind.SPEED_LIMIT_END ->
+                    if (pt.speedLimitKmh in allowedSpeeds) "icon-speed-end-${pt.speedLimitKmh}" else "icon-bien-bao"
+                VietnamSignKind.SPEED_LIMIT_START ->
+                    if (pt.speedLimitKmh in allowedSpeeds) "icon-speed-${pt.speedLimitKmh}" else "icon-bien-bao"
+                else -> "icon-bien-bao"
+            }
             """{"type":"Feature","properties":{"iconId":"$iconId"},"geometry":{"type":"Point","coordinates":[${pt.lon},${pt.lat}]}}"""
         }
         return """{"type":"FeatureCollection","features":[$features]}"""

@@ -36,10 +36,10 @@ enum class VehicleIconStyle(val label: String, val drawableName: String) {
 }
 
 enum class VehicleIconSize(val label: String, val scale: Float) {
-    SMALL("Nhỏ", 1.8f),
-    MEDIUM("Vừa", 2.4f),
-    LARGE("Lớn", 3.0f),
-    XLARGE("Rất lớn", 3.6f)
+    SMALL("Nhỏ", 0.8f),
+    MEDIUM("Vừa", 1.1f),
+    LARGE("Lớn", 1.4f),
+    XLARGE("Rất lớn", 1.75f)
 }
 
 enum class VehicleColor(val label: String, val hexColor: String) {
