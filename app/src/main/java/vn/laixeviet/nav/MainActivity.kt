@@ -1506,7 +1506,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (mvH > 0f && kotlin.math.abs(bErr) < 4.0) {
                         val density = resources.displayMetrics.density
                         val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 105f * density)
-                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else 2f) * density
+                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else (34f * settings.vehicleIconScale)) * density
                         val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
                         if (curScreen != null) {
                             val errY = desiredCarY - curScreen.y
@@ -1750,7 +1750,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     lastLockPerp = useComposeCar
                     lastCarGeoLat = 0.0
                     lastCarGeoLon = 0.0
-                    val mapCarScale = (74f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
+                    val mapCarScale = (68f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
                     style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                     style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
                         PropertyFactory.visibility(vis),

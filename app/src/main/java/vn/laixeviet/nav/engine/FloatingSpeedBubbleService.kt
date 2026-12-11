@@ -160,19 +160,19 @@ class FloatingSpeedBubbleService : Service() {
         val d = resources.displayMetrics.density
         val pillBg = GradientDrawable().apply {
             setColor(Color.parseColor("#EB0F172A"))
-            cornerRadius = 24 * d
-            setStroke((1.5f * d).toInt(), Color.parseColor("#38BDF8"))
+            cornerRadius = 31 * d
+            setStroke((1.8f * d).toInt(), Color.parseColor("#38BDF8"))
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = pillBg
-            setPadding((3 * d).toInt(), (3 * d).toInt(), (3 * d).toInt(), (3 * d).toInt())
+            setPadding((4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt())
         }
 
         // Logo ứng dụng bo tròn ôm sát đầu khung
-        val circleSize = (36 * d).toInt()
+        val circleSize = (52 * d).toInt()
         val iconBadge = android.widget.ImageView(this).apply {
             setImageResource(vn.laixeviet.nav.R.mipmap.ic_launcher_round)
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
@@ -183,11 +183,11 @@ class FloatingSpeedBubbleService : Service() {
         val speedCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding((8 * d).toInt(), 0, (8 * d).toInt(), 0)
+            setPadding((11 * d).toInt(), 0, (11 * d).toInt(), 0)
         }
         speedView = TextView(this).apply {
             text = "${FloatingBubbleState.speedKmh}"
-            textSize = 16f
+            textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -195,23 +195,33 @@ class FloatingSpeedBubbleService : Service() {
         }
         val unitView = TextView(this).apply {
             text = "km/h"
-            textSize = 8f
+            textSize = 10f
             setTextColor(Color.parseColor("#CBD5E1"))
             gravity = Gravity.CENTER
             setIncludeFontPadding(false)
         }
+        val gpsBadge = TextView(this).apply {
+            text = "🛰️ GPS"
+            textSize = 8.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#34D399"))
+            gravity = Gravity.CENTER
+            setIncludeFontPadding(false)
+            setPadding(0, (1 * d).toInt(), 0, 0)
+        }
         speedCol.addView(speedView)
         speedCol.addView(unitView)
+        speedCol.addView(gpsBadge)
 
         // Biển tròn giới hạn tốc độ ôm tròn cuối khung
         val limitBg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.WHITE)
-            setStroke((3.5f * d).toInt(), Color.parseColor("#EF4444"))
+            setStroke((4f * d).toInt(), Color.parseColor("#EF4444"))
         }
         limitView = TextView(this).apply {
             text = "${FloatingBubbleState.speedLimitKmh}"
-            textSize = 13f
+            textSize = 16f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.BLACK)
             gravity = Gravity.CENTER

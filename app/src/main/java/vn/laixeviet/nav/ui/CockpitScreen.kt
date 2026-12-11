@@ -744,43 +744,6 @@ private fun CockpitTopHud(
                 }
 
             }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xEE0F172A), RoundedCornerShape(14.dp))
-                    .border(1.dp, Color(0xFF10B981), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "🛣️ ${state.currentRoadName}",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val infoLine = if (activeRoute != null) {
-                        val km = activeRoute.totalDistanceMeters / 1000.0
-                        val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
-                        String.format("🏁 %s · %.1f km · %s", activeRoute.destinationName, km, formatDurationVi(mins))
-                    } else {
-                        state.nextStepDistText
-                    }
-                    Text(
-                        infoLine,
-                        color = Color(0xFF6EE7B7),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-            }
         }
 
         val effectiveLanes = if (state.isNavigating && state.currentLanes.isNotEmpty()) {
@@ -1143,25 +1106,6 @@ private fun CockpitBottomArea(
             }
         }
 
-        // Xe 3D + bóng tròn đặt ngay phía trên thanh lộ trình giữa màn hình
-        if (state.isFollowGps && !state.isNorthUp && !state.isRouteOverview && state.vehicleBitmap != null) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val vHeightDp = (74f * state.settings.vehicleIconScale).dp
-                val shadowSize = (58f * state.settings.vehicleIconScale).dp
-                Box(
-                    modifier = Modifier
-                        .size(shadowSize)
-                        .background(Color(0x3D0F172A), CircleShape)
-                        .border(1.dp, Color(0x4D38BDF8), CircleShape)
-                )
-                Image(
-                    bitmap = state.vehicleBitmap.asImageBitmap(),
-                    contentDescription = "Phương tiện",
-                    modifier = Modifier.height(vHeightDp)
-                )
-            }
-        }
-
         if (activeRoute != null && !state.isNavigating && state.routes.size > 1) {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1189,15 +1133,9 @@ private fun CockpitBottomArea(
             }
         }
 
-        // Bố cục ngang hàng giống hình 1: [Tìm kiếm / Cài đặt] | [Thanh lộ trình] | [Cảnh báo / Định vị]
+        // Bố cục ngang hàng: [Tìm kiếm / Cài đặt] | [Xe + Thanh lộ trình] | [Cảnh báo / Định vị]
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onGloballyPositioned { coords ->
-                    cb.onBottomBarHeightPx(coords.size.height)
-                    val y = coords.positionInRoot().y
-                    if (y > 0f) cb.onBottomBarTopY(y)
-                },
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Bottom
         ) {
@@ -1228,36 +1166,88 @@ private fun CockpitBottomArea(
                 }
             }
 
-            // Thanh lộ trình ở giữa ngang hàng
-            if (activeRoute != null) {
+            // Cột giữa: Xe 3D đuôi sát thanh lộ trình + Thanh lộ trình
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                if (state.isFollowGps && !state.isNorthUp && !state.isRouteOverview && state.vehicleBitmap != null) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        val vHeightDp = (68f * state.settings.vehicleIconScale).dp
+                        val shadowSize = (54f * state.settings.vehicleIconScale).dp
+                        Box(
+                            modifier = Modifier
+                                .size(shadowSize)
+                                .background(Color(0x3D0F172A), CircleShape)
+                                .border(1.dp, Color(0x4D38BDF8), CircleShape)
+                        )
+                        Image(
+                            bitmap = state.vehicleBitmap.asImageBitmap(),
+                            contentDescription = "Phương tiện",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            modifier = Modifier.height(vHeightDp)
+                        )
+                    }
+                }
+                if (activeRoute != null) {
                 val km = activeRoute.totalDistanceMeters / 1000.0
                 val mins = (activeRoute.totalDurationSec / 60).coerceAtLeast(1)
                 val durStr = formatDurationVi(mins)
                 val etaStr = formatEtaTime(activeRoute.totalDurationSec)
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .background(Color(0xF5FFFFFF), RoundedCornerShape(14.dp))
-                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            cb.onBottomBarHeightPx(coords.size.height)
+                            val y = coords.positionInRoot().y
+                            if (y > 0f) cb.onBottomBarTopY(y)
+                        }
+                        .heightIn(min = 84.dp)
+                        .background(Color(0xF5FFFFFF), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(16.dp))
                         .clickable { onOpenRouteDetails() }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             activeRoute.destinationName,
                             color = Color(0xFF0284C7),
-                            fontSize = 14.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             String.format("%s · %.1f km · Đến %s", durStr, km, etaStr),
-                            color = Color(0xFF334155),
+                            color = Color(0xFF0F172A),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val extraRouteInfo = if (state.estimatedTollVnd > 0) {
+                            "🛣️ ${state.currentRoadName} · BOT ~${formatTollVnd(state.estimatedTollVnd)}"
+                        } else {
+                            "🛣️ ${state.currentRoadName} · Giới hạn ${state.speedLimitKmh} km/h"
+                        }
+                        Text(
+                            extraRouteInfo,
+                            color = Color(0xFF475569),
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1304,17 +1294,23 @@ private fun CockpitBottomArea(
             } else {
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .background(Color(0xF5FFFFFF), RoundedCornerShape(14.dp))
-                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            cb.onBottomBarHeightPx(coords.size.height)
+                            val y = coords.positionInRoot().y
+                            if (y > 0f) cb.onBottomBarTopY(y)
+                        }
+                        .heightIn(min = 84.dp)
+                        .background(Color(0xF5FFFFFF), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(16.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         state.currentRoadName,
                         color = Color(0xFF0EA5E9),
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
@@ -1322,8 +1318,18 @@ private fun CockpitBottomArea(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        "Giới hạn ${state.speedLimitKmh} km/h · Nhấn giữ bản đồ để ghim",
-                        color = Color(0xFF475569),
+                        "Giới hạn ${state.speedLimitKmh} km/h · An toàn ${state.safeDistanceMeters}m",
+                        color = Color(0xFF334155),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${if (state.isFollowGps) "📍 Đang bám GPS" else "🗺️ Xem bản đồ tự do"} · Giữ để ghim",
+                        color = Color(0xFF64748B),
                         fontSize = 11.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth(),
@@ -1331,6 +1337,7 @@ private fun CockpitBottomArea(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
             }
 
             // Cột phải: Cảnh báo (trên) + Định vị sát góc dưới phải (dưới)
@@ -2952,16 +2959,42 @@ private fun SettingsNavTabContent(
         selected = settings.vehicleIconSize
     ) { cb.onUpdateSettings(settings.copy(vehicleIconSize = it, vehicleIconScale = it.scale)) }
 
-    Text(
-        text = String.format("Kéo chỉnh kích thước xe: %.2fx", settings.vehicleIconScale),
-        color = Color(0xFFCBD5E1),
-        fontSize = 12.sp
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = String.format("Kéo chỉnh kích thước xe: %.2fx", settings.vehicleIconScale),
+            color = Color(0xFFCBD5E1),
+            fontSize = 12.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier = Modifier
+                    .background(Color(0xFF334155), RoundedCornerShape(8.dp))
+                    .clickable {
+                        val next = (settings.vehicleIconScale - 0.1f).coerceIn(0.5f, 2.0f)
+                        cb.onUpdateSettings(settings.copy(vehicleIconScale = next))
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) { Text("−", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            Box(
+                modifier = Modifier
+                    .background(Color(0xFF334155), RoundedCornerShape(8.dp))
+                    .clickable {
+                        val next = (settings.vehicleIconScale + 0.1f).coerceIn(0.5f, 2.0f)
+                        cb.onUpdateSettings(settings.copy(vehicleIconScale = next))
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) { Text("+", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
     Slider(
-        value = settings.vehicleIconScale,
+        value = settings.vehicleIconScale.coerceIn(0.5f, 2.0f),
         onValueChange = { cb.onUpdateSettings(settings.copy(vehicleIconScale = it)) },
-        valueRange = 0.7f..1.8f,
-        steps = 10
+        valueRange = 0.5f..2.0f,
+        steps = 14
     )
 
     OptionChipRow(
