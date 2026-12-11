@@ -101,6 +101,9 @@ data class AppSettings(
     val wakeWordEnabled: Boolean = false,
     val wakeWordPhrase: String = "Chào Lái Xe",
     val geminiApiKey: String = "",
+    val goongApiKey: String = "",
+    val supabaseUrl: String = "",
+    val supabaseAnonKey: String = "",
     // Android Auto & Lớp phụ
     val allowAndroidAuto: Boolean = true,
     val allowAppleCarPlay: Boolean = true,
@@ -155,6 +158,9 @@ object SettingsStore {
             wakeWordEnabled = p.getBoolean("wakeWordEnabled", def.wakeWordEnabled),
             wakeWordPhrase = p.getString("wakeWordPhrase", def.wakeWordPhrase) ?: def.wakeWordPhrase,
             geminiApiKey = p.getString("geminiApiKey", def.geminiApiKey) ?: def.geminiApiKey,
+            goongApiKey = p.getString("goongApiKey", def.goongApiKey) ?: def.goongApiKey,
+            supabaseUrl = p.getString("supabaseUrl", def.supabaseUrl) ?: def.supabaseUrl,
+            supabaseAnonKey = p.getString("supabaseAnonKey", def.supabaseAnonKey) ?: def.supabaseAnonKey,
             allowAndroidAuto = p.getBoolean("allowAndroidAuto", def.allowAndroidAuto),
             allowAppleCarPlay = p.getBoolean("allowAppleCarPlay", def.allowAppleCarPlay),
             alertSideRight = p.getBoolean("alertSideRight", def.alertSideRight),
@@ -206,6 +212,9 @@ object SettingsStore {
             putBoolean("wakeWordEnabled", settings.wakeWordEnabled)
             putString("wakeWordPhrase", settings.wakeWordPhrase)
             putString("geminiApiKey", settings.geminiApiKey)
+            putString("goongApiKey", settings.goongApiKey)
+            putString("supabaseUrl", settings.supabaseUrl)
+            putString("supabaseAnonKey", settings.supabaseAnonKey)
             putBoolean("allowAndroidAuto", settings.allowAndroidAuto)
             putBoolean("allowAppleCarPlay", settings.allowAppleCarPlay)
             putBoolean("alertSideRight", settings.alertSideRight)

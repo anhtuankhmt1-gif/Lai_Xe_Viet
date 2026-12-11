@@ -71,6 +71,8 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import vn.laixeviet.nav.car.CarNavState
+import vn.laixeviet.nav.car.CarNavState
+import vn.laixeviet.nav.car.NavigationForegroundService
 import vn.laixeviet.nav.engine.*
 import vn.laixeviet.nav.ui.*
 import java.util.Locale
@@ -479,7 +481,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 isNorthUp = false
                 isRouteOverview = false
                 manualZoomUntilMs = 0L
-                val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
+                val navRoute = activeRoute
+                if (navRoute != null && navRoute.totalDistanceMeters >= 20_000 && settings.autoCacheRouteTiles) {
+                    val styleUrl = when (settings.mapStyleMode) {
+                        MapStyleMode.DARK_NIGHT -> "https://tiles.openfreemap.org/styles/dark"
+                        MapStyleMode.SATELLITE -> "https://tiles.openfreemap.org/styles/positron"
+                        MapStyleMode.LIGHT_3D -> "https://tiles.openfreemap.org/styles/liberty"
+                    }
+                    OfflineMapManager.autoCacheRouteCorridor(
+                        this@MainActivity,
+                        styleUrl,
+                        navRoute.coordinates,
+                        resources.displayMetrics.density
+                    ) { status -> offlineCacheStatus = status }
+                }
+                val curveDeg = navRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
                         val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
                 mapZoomLevel = targetZ
                 val camBearing = carBearing
@@ -701,7 +717,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     is AiCommand.NavigateTo -> {
                         aiReplyBanner = "Đang tìm đường tới \"${cmd.query}\"..."
                         scope.launch {
-                            val places = RoutingClient.searchVietnamPlaces(cmd.query, carLat, carLon)
+                            val places = RoutingClient.searchVietnamPlaces(cmd.query, carLat, carLon, settings.goongApiKey)
                             val top = places.firstOrNull()
                             if (top == null) {
                                 aiReplyBanner = "Không tìm thấy địa điểm \"${cmd.query}\"."
@@ -947,7 +963,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             LaunchedEffect(settings.autoSyncCommunitySigns) {
                 if (!settings.autoSyncCommunitySigns) return@LaunchedEffect
                 while (settings.autoSyncCommunitySigns) {
-                    val incoming = CommunitySafetySync.fetchCommunityPoints(this@MainActivity)
+                    val incoming = CommunitySafetySync.fetchCommunityPoints(this@MainActivity, carLat, carLon, settings.supabaseUrl, settings.supabaseAnonKey)
                     if (incoming.isNotEmpty()) {
                         val fresh = incoming.filter { inc ->
                             safetyPoints.none { ex ->
@@ -1836,6 +1852,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             val turnText = currentStep?.instruction ?: "Đi thẳng theo tuyến đường"
+            LaunchedEffect(isNavigating, turnText, speedLimit, settings.allowAndroidAuto) {
+                CarNavState.currentInstruction = turnText
+                CarNavState.speedLimitKmh = speedLimit
+                val r = activeRoute
+                if (r != null) {
+                    CarNavState.remainingKm = r.totalDistanceMeters / 1000.0
+                    CarNavState.remainingDurationSec = r.totalDurationSec.toLong()
+                }
+                if (isNavigating && settings.allowAndroidAuto) {
+                    NavigationForegroundService.startOrUpdate(
+                        this@MainActivity,
+                        "Lái Xe Việt · Giới hạn $speedLimit km/h",
+                        turnText
+                    )
+                } else {
+                    NavigationForegroundService.stop(this@MainActivity)
+                }
+            }
             val nextManeuverDistMeters = if (currentStep != null) {
                 RoutingClient.haversineMeters(smoothLat, smoothLon, currentStep.lat, currentStep.lon).toInt()
             } else -1
@@ -1985,7 +2019,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         onSearchQuery = { query ->
                         scope.launch {
                             isSearching = true
-                            searchResults = RoutingClient.searchVietnamPlaces(query, carLat, carLon)
+                            searchResults = RoutingClient.searchVietnamPlaces(query, carLat, carLon, settings.goongApiKey)
                             isSearching = false
                         }
                     },
@@ -2302,7 +2336,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         speakIfAllowed("AI đã học $title tại vị trí này", false, "ai_learn")
                         if (settings.autoSyncCommunitySigns) {
                             scope.launch {
-                                CommunitySafetySync.publishLearnedPoint(this@MainActivity, learned)
+                                CommunitySafetySync.publishLearnedPoint(this@MainActivity, learned, settings.supabaseUrl, settings.supabaseAnonKey)
                             }
                         }
                     },
@@ -2324,6 +2358,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             communityQueue.removeAll { it.id == pt.id }
                             pendingCommunityPoint = communityQueue.firstOrNull()
                             aiReplyBanner = "✕ Đã bỏ qua biển báo từ máy khác."
+                        }
+                    },
+                        onVoteSafetyPoint = { pointId, isStillThere, curConf ->
+                        scope.launch {
+                            CommunitySafetySync.votePoint(
+                                this@MainActivity,
+                                pointId,
+                                isStillThere,
+                                curConf,
+                                settings.supabaseUrl,
+                                settings.supabaseAnonKey
+                            )
+                        }
+                        if (!isStillThere) {
+                            safetyPoints = safetyPoints.filterNot { it.id == pointId }
+                            aiReplyBanner = "✕ Đã báo hết cảnh báo này."
+                        } else {
+                            aiReplyBanner = "✓ Đã xác nhận cảnh báo vẫn còn."
                         }
                     },
                         onClearLearnedPoints = {

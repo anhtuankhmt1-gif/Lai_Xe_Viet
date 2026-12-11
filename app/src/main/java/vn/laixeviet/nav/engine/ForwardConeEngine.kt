@@ -17,7 +17,9 @@ data class SafetyPoint(
     val lon: Double,
     val bearingDeg: Double,
     val speedLimitKmh: Int,
-    val category: SafetyCategory = SafetyCategory.CAMERA_PHAT_NGUOI
+    val category: SafetyCategory = SafetyCategory.CAMERA_PHAT_NGUOI,
+    val confidence: Int = 1,
+    val expiresAtMs: Long = 0L
 )
 
 data class ConeAlert(val point: SafetyPoint, val distanceMeters: Int)
@@ -38,7 +40,10 @@ object ForwardConeEngine {
         routeCoords: List<Pair<Double, Double>> = emptyList()
     ): List<ConeAlert> {
         val maxDist = ttcRangeMeters(speedKmh)
+        val nowMs = System.currentTimeMillis()
         return points.mapNotNull { pt ->
+            if (pt.confidence <= 0) return@mapNotNull null
+            if (pt.expiresAtMs in 1..nowMs) return@mapNotNull null
             val dist = haversineMeters(carLat, carLon, pt.lat, pt.lon)
             if (dist > maxDist) return@mapNotNull null
             val bearingToPt = bearingDegrees(carLat, carLon, pt.lat, pt.lon)

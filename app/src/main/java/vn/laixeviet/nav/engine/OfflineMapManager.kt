@@ -152,4 +152,39 @@ object OfflineMapManager {
                 })
         }.onFailure { onDone() }
     }
+
+    @Volatile private var lastCachedCorridorKey: String = ""
+
+    fun autoCacheRouteCorridor(
+        context: Context,
+        styleUrl: String,
+        coords: List<Pair<Double, Double>>,
+        density: Float,
+        onStatus: (String) -> Unit
+    ) {
+        if (coords.size < 2) return
+        val minLat = coords.minOf { it.first } - 0.135
+        val maxLat = coords.maxOf { it.first } + 0.135
+        val minLon = coords.minOf { it.second } - 0.135
+        val maxLon = coords.maxOf { it.second } + 0.135
+        val key = String.format("%.2f,%.2f-%.2f,%.2f", minLat, minLon, maxLat, maxLon)
+        if (key == lastCachedCorridorKey) return
+        lastCachedCorridorKey = key
+        onStatus("Đang tự lưu đệm hành lang 15km ngoại tuyến...")
+        downloadRegion(
+            context = context,
+            name = "Hành lang tuyến (15km)",
+            styleUrl = styleUrl,
+            minLat = minLat.coerceIn(8.0, 23.5),
+            minLon = minLon.coerceIn(102.0, 114.5),
+            maxLat = maxLat.coerceIn(8.0, 23.5),
+            maxLon = maxLon.coerceIn(102.0, 114.5),
+            minZoom = 10.0,
+            maxZoom = 13.0,
+            density = density,
+            onProgress = { _, msg -> onStatus(msg) },
+            onComplete = { onStatus("Đã lưu đệm hành lang 15km dọc tuyến.") },
+            onError = { /* silent fallback */ }
+        )
+    }
 }

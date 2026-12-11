@@ -18,9 +18,11 @@ import androidx.car.app.validation.HostValidator
 import java.time.ZonedDateTime
 
 object CarNavState {
-    @Volatile var currentInstruction: String = "Đi thẳng theo Quốc lộ 1"
+    @Volatile var currentInstruction: String = "Đi thẳng theo tuyến đường"
     @Volatile var distanceMeters: Int = 500
     @Volatile var speedLimitKmh: Int = 60
+    @Volatile var remainingKm: Double = 0.0
+    @Volatile var remainingDurationSec: Long = 0L
     @Volatile var alertBanner: String = "Lái Xe Việt — Đang theo dõi camera & tốc độ"
 }
 
@@ -33,23 +35,32 @@ class LaiXeVietCarAppService : CarAppService() {
 
 class LaiXeVietCarScreen(carContext: CarContext) : Screen(carContext) {
     override fun onGetTemplate(): NavigationTemplate {
+        val instLower = CarNavState.currentInstruction.lowercase()
+        val maneuverType = when {
+            instLower.contains("rẽ trái") -> Maneuver.TYPE_TURN_NORMAL_LEFT
+            instLower.contains("rẽ phải") -> Maneuver.TYPE_TURN_NORMAL_RIGHT
+            instLower.contains("quay đầu") -> Maneuver.TYPE_U_TURN_LEFT
+            instLower.contains("vòng xuyến") -> Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CW
+            else -> Maneuver.TYPE_STRAIGHT
+        }
         val step = Step.Builder(CarNavState.currentInstruction)
-            .setManeuver(Maneuver.Builder(Maneuver.TYPE_STRAIGHT).build())
+            .setManeuver(Maneuver.Builder(maneuverType).build())
             .setRoad("Giới hạn ${CarNavState.speedLimitKmh} km/h")
             .build()
 
         val routingInfo = RoutingInfo.Builder()
             .setCurrentStep(
                 step,
-                Distance.create(CarNavState.distanceMeters.toDouble(), Distance.UNIT_METERS)
+                Distance.create(CarNavState.distanceMeters.coerceAtLeast(10).toDouble(), Distance.UNIT_METERS)
             )
             .build()
 
+        val remSec = CarNavState.remainingDurationSec.coerceAtLeast(60L)
         val estimate = TravelEstimate.Builder(
-            Distance.create(12.5, Distance.UNIT_KILOMETERS),
-            ZonedDateTime.now().plusMinutes(15)
+            Distance.create(CarNavState.remainingKm.coerceAtLeast(0.1), Distance.UNIT_KILOMETERS),
+            ZonedDateTime.now().plusSeconds(remSec)
         )
-            .setRemainingTimeSeconds(900)
+            .setRemainingTimeSeconds(remSec)
             .setRemainingTimeColor(CarColor.GREEN)
             .build()
 

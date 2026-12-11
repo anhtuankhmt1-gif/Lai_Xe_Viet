@@ -56,6 +56,10 @@
             </intent-filter>
         </service>
         <service
+            android:name=".car.NavigationForegroundService"
+            android:foregroundServiceType="location"
+            android:exported="false" />
+        <service
             android:name=".engine.FloatingSpeedBubbleService"
             android:foregroundServiceType="location"
             android:exported="false" />

@@ -196,7 +196,8 @@ class CockpitCallbacks(
     val onRouteDetailsVisibilityChanged: (Boolean) -> Unit = {},
     val onEnableSimAutoSpeed: () -> Unit = {},
     val onAcceptCommunityPoint: () -> Unit = {},
-    val onRejectCommunityPoint: () -> Unit = {}
+    val onRejectCommunityPoint: () -> Unit = {},
+    val onVoteSafetyPoint: (String, Boolean, Int) -> Unit = { _, _, _ -> }
 )
 
 data class LiveTrafficCamera(
@@ -960,12 +961,32 @@ private fun CockpitTopHud(
                         ) {
                             VietnamTrafficSignIcon(kind = sKind, valueText = sVal, size = 28.dp)
                             Text(
-                                "${al.point.title.trimStart { !it.isLetterOrDigit() }.take(16)} · ${al.distanceMeters}m",
+                                "${al.point.title.trimStart { !it.isLetterOrDigit() }.take(15)} · ${al.distanceMeters}m",
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "✓",
+                                color = Color(0xFF4ADE80),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .background(Color(0x40000000), RoundedCornerShape(6.dp))
+                                    .clickable { cb.onVoteSafetyPoint(al.point.id, true, al.point.confidence) }
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                            Text(
+                                "✕",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier
+                                    .background(Color(0x40000000), RoundedCornerShape(6.dp))
+                                    .clickable { cb.onVoteSafetyPoint(al.point.id, false, al.point.confidence) }
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -2330,6 +2351,42 @@ private fun SettingsModalSheet(
                     SettingsSwitchRow("✅ Hỏi Đồng ý / Không đồng ý khi học từ máy khác", settings.askBeforeLearningFromOthers) {
                         cb.onUpdateSettings(settings.copy(askBeforeLearningFromOthers = !settings.askBeforeLearningFromOthers))
                     }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("🗄️ Supabase PostGIS cộng đồng (tùy chọn):", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = settings.supabaseUrl,
+                            onValueChange = { cb.onUpdateSettings(settings.copy(supabaseUrl = it.trim())) },
+                            singleLine = true,
+                            placeholder = { Text("https://xxx.supabase.co (bỏ trống dùng kênh mặc định)", color = Color(0xFF64748B), fontSize = 11.sp) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF38BDF8),
+                                unfocusedBorderColor = Color(0xFF475569)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = settings.supabaseAnonKey,
+                            onValueChange = { cb.onUpdateSettings(settings.copy(supabaseAnonKey = it.trim())) },
+                            singleLine = true,
+                            placeholder = { Text("Supabase Anon Key", color = Color(0xFF64748B), fontSize = 11.sp) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF38BDF8),
+                                unfocusedBorderColor = Color(0xFF475569)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     SettingsSwitchRow("🚧 Thông báo trạm thu phí & giá vé", settings.showTollAlerts) {
                         cb.onUpdateSettings(settings.copy(showTollAlerts = !settings.showTollAlerts))
                     }
@@ -2723,6 +2780,29 @@ private fun SettingsNavTabContent(
     }
     SettingsSwitchRow("🚫 Tránh đường cao tốc", settings.avoidMotorways) {
         cb.onUpdateSettings(settings.copy(avoidMotorways = !settings.avoidMotorways))
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("📍 Goong.io API Key (tùy chọn tìm hẻm/ngõ VN):", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        OutlinedTextField(
+            value = settings.goongApiKey,
+            onValueChange = { cb.onUpdateSettings(settings.copy(goongApiKey = it.trim())) },
+            singleLine = true,
+            placeholder = { Text("Dán Goong API Key (bỏ trống dùng OSM/Photon)", color = Color(0xFF64748B), fontSize = 11.sp) },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Color(0xFF38BDF8),
+                unfocusedBorderColor = Color(0xFF475569)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
     SettingsSwitchRow("🚦 Lớp bản đồ giao thông 3 màu", settings.showTrafficLayer) {
         cb.onUpdateSettings(settings.copy(showTrafficLayer = !settings.showTrafficLayer))

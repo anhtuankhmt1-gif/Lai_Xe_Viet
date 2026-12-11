@@ -390,10 +390,52 @@ object RoutingClient {
         }.getOrDefault(emptyList())
     }
 
+    private fun searchGoongPlaces(query: String, nearLat: Double, nearLon: Double, apiKey: String): List<SearchPlace> {
+        val key = apiKey.trim()
+        if (key.isBlank()) return emptyList()
+        return runCatching {
+            val enc = URLEncoder.encode(query, "UTF-8")
+            val acUrl = URL("https://rsapi.goong.io/Place/AutoComplete?api_key=$key&input=$enc&location=$nearLat,$nearLon&limit=5")
+            val conn = (acUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 1800
+                readTimeout = 2000
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val preds = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("predictions") ?: return emptyList()
+            val out = mutableListOf<SearchPlace>()
+            val limit = minOf(preds.length(), 3)
+            for (i in 0 until limit) {
+                val p = preds.getJSONObject(i)
+                val pid = p.optString("place_id")
+                val desc = p.optString("description")
+                if (pid.isBlank()) continue
+                val dUrl = URL("https://rsapi.goong.io/Place/Detail?place_id=$pid&api_key=$key")
+                val dConn = (dUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 1500
+                    readTimeout = 1800
+                }
+                if (dConn.responseCode in 200..299) {
+                    val res = JSONObject(dConn.inputStream.bufferedReader().use { it.readText() }).optJSONObject("result")
+                    val loc = res?.optJSONObject("geometry")?.optJSONObject("location")
+                    val lat = loc?.optDouble("lat", Double.NaN) ?: Double.NaN
+                    val lon = loc?.optDouble("lng", Double.NaN) ?: Double.NaN
+                    if (!lat.isNaN() && !lon.isNaN()) {
+                        val name = res?.optString("name")?.ifBlank { desc } ?: desc
+                        out.add(SearchPlace(name, lat, lon, desc))
+                    }
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun searchVietnamPlaces(
         query: String,
         nearLat: Double = 16.0544,
-        nearLon: Double = 108.2022
+        nearLon: Double = 108.2022,
+        goongApiKey: String = ""
     ): List<SearchPlace> = withContext(Dispatchers.IO) {
         val q = query.trim()
         if (q.isBlank()) return@withContext emptyList()
@@ -415,6 +457,14 @@ object RoutingClient {
         val cacheKey = "${qNorm}_${(nearLat * 20).toInt()}_${(nearLon * 20).toInt()}"
         searchCache[cacheKey]?.let { return@withContext it }
 
+        if (goongApiKey.isNotBlank()) {
+            val goongResults = searchGoongPlaces(q, nearLat, nearLon, goongApiKey)
+            if (goongResults.isNotEmpty()) {
+                val merged = (goongResults + localMatches).distinctBy { "${it.name}|${(it.lat * 1000).toInt()}" }
+                searchCache[cacheKey] = merged
+                return@withContext merged
+            }
+        }
         val encoded = URLEncoder.encode(q, "UTF-8")
         val onlineResults = coroutineScope {
             val photonJob = async {
