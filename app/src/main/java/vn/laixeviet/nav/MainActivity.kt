@@ -71,7 +71,6 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import vn.laixeviet.nav.car.CarNavState
-import vn.laixeviet.nav.car.CarNavState
 import vn.laixeviet.nav.car.NavigationForegroundService
 import vn.laixeviet.nav.engine.*
 import vn.laixeviet.nav.ui.*
