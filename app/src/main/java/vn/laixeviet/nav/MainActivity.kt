@@ -1177,7 +1177,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             var lastRoadQueryLat by remember { mutableDoubleStateOf(0.0) }
             var lastRoadQueryLon by remember { mutableDoubleStateOf(0.0) }
-            LaunchedEffect((carLat * 800).toInt(), (carLon * 800).toInt(), hadInitialFix) {
+            LaunchedEffect((carLat * 800).toInt(), (carLon * 800).toInt(), lastGpsFixMs > 0L) {
                 val d = if (lastRoadQueryLat == 0.0) 9999.0 else RoutingClient.haversineMeters(lastRoadQueryLat, lastRoadQueryLon, carLat, carLon)
                 if (d >= 90.0) {
                     lastRoadQueryLat = carLat
