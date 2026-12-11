@@ -356,7 +356,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (info.hasUpdate) {
                             updateStatusText = "Đã tìm thấy bản mới ${info.tagName} (${info.publishedAt})!"
                             if (silent) {
-                                aiReplyBanner = "🆕 Có bản mới ${info.tagName}! Mở ☰ → Cập nhật để tải."
+                                
                             }
                         } else if (!silent) {
                             updateStatusText = "Bạn đang dùng phiên bản mới nhất (${info.tagName})."
@@ -382,7 +382,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val viVoices = engine.voices?.filter {
                         it.locale.language.equals("vi", ignoreCase = true)
                     }.orEmpty()
-                    if (profile == VoiceProfile.NAM_TRAM) {
+                    if (profile.isMale) {
                         val maleVoice = viVoices.firstOrNull { v ->
                             val n = v.name.lowercase()
                             n.contains("male") || n.contains("nam") || n.contains("vid") || n.contains("vic") || n.contains("gft-m")
@@ -392,11 +392,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                         if (maleVoice != null) {
                             engine.voice = maleVoice
-                            engine.setPitch(1.0f)
+                            engine.setPitch(profile.pitch)
                             engine.setSpeechRate(profile.rate)
                         } else {
                             engine.defaultVoice?.let { engine.voice = it }
-                            engine.setPitch(0.95f)
+                            engine.setPitch(profile.pitch)
                             engine.setSpeechRate(profile.rate)
                         }
                     } else {
@@ -1068,7 +1068,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
                         if (curScreen != null) {
                             val errY = desiredCarY - curScreen.y
-                            if (kotlin.math.abs(errY) > 2f) {
+                            if (kotlin.math.abs(errY) in 2f..(mvH * 0.48f)) {
                                 val step = errY * 0.45 * Math.pow(2.0, 16.0 - mapZoomLevel)
                                 lookAheadMeters = (lookAheadMeters + step).coerceIn(10.0, 6000.0)
                             }
@@ -1658,12 +1658,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         },
                         onToggleHud = { isHudMode = !isHudMode },
                         onToggleFollowGps = {
+                        mapRef?.cancelTransitions()
                         isRouteOverview = false
                         isFollowGps = true
                         isNorthUp = false
                         manualZoomUntilMs = 0L
                         val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                         mapZoomLevel = targetZ
+                        lookAheadMeters = (220.0 * Math.pow(2.0, 17.2 - targetZ)).coerceIn(40.0, 2500.0)
                         @SuppressLint("MissingPermission")
                         val hasLoc = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                             ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
