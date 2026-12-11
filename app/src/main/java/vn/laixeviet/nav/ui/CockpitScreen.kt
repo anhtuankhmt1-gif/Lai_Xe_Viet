@@ -3,7 +3,9 @@ package vn.laixeviet.nav.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -713,16 +715,7 @@ private fun CockpitTopHud(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0xFF047857), RoundedCornerShape(10.dp))
-                            .border(1.dp, Color(0xFF6EE7B7), RoundedCornerShape(10.dp))
-                            .clickable { onOpenSearchSheet() }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("🔍", fontSize = 14.sp)
-                    }
+
                 }
                 Row(
                     modifier = Modifier
@@ -756,38 +749,7 @@ private fun CockpitTopHud(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                if (state.nextManeuverDistanceMeters in 1..400) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFF065F46), RoundedCornerShape(10.dp))
-                            .border(1.5.dp, Color(0xFFFFFFFF), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "BIỂN LÀN ĐƯỜNG (${state.nextManeuverDistanceMeters}m)",
-                                color = Color(0xFFA7F3D0),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                state.turnText,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            if (state.turnText.lowercase().contains("trái")) "↖️" else if (state.turnText.lowercase().contains("phải")) "↗️" else "⬆️",
-                            fontSize = 20.sp
-                        )
-                    }
-                }
+
             }
         } else {
             Row(
@@ -1852,7 +1814,45 @@ private fun AiVoiceBarOverlay(
                         .clickable { onStartVoice() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(if (isListening) "●|●|●" else "•|•|•", color = Color(0xFFE0F2FE), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    Canvas(modifier = Modifier.size(28.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val cx = w / 2f
+                        val micColor = Color.White
+                        // Mic capsule
+                        drawRoundRect(
+                            color = micColor,
+                            topLeft = Offset(cx - w * 0.16f, h * 0.12f),
+                            size = Size(w * 0.32f, h * 0.44f),
+                            cornerRadius = CornerRadius(w * 0.16f, w * 0.16f)
+                        )
+                        // U-shaped cradle arc
+                        val arcStroke = Stroke(width = w * 0.085f, cap = StrokeCap.Round)
+                        drawArc(
+                            color = micColor,
+                            startAngle = 0f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = Offset(cx - w * 0.28f, h * 0.26f),
+                            size = Size(w * 0.56f, h * 0.44f),
+                            style = arcStroke
+                        )
+                        // Stem & base
+                        drawLine(
+                            color = micColor,
+                            start = Offset(cx, h * 0.70f),
+                            end = Offset(cx, h * 0.86f),
+                            strokeWidth = w * 0.085f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = micColor,
+                            start = Offset(cx - w * 0.18f, h * 0.86f),
+                            end = Offset(cx + w * 0.18f, h * 0.86f),
+                            strokeWidth = w * 0.085f,
+                            cap = StrokeCap.Round
+                        )
+                    }
                 }
 
                 Column(
@@ -3335,119 +3335,153 @@ private fun TrafficManeuverSignIcon(
     modifier: Modifier = Modifier
 ) {
     val tl = turnText.lowercase()
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val r = (minOf(w, h) / 2f) - 2.dp.toPx()
+    val exitMatch = Regex("lối thứ (\\d+)").find(tl)
+    val exitBadge = exitMatch?.groupValues?.getOrNull(1)
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val cy = h / 2f
+            val r = (minOf(w, h) / 2f) - 1.5.dp.toPx()
 
-        // Biển chỉ dẫn hướng đi chuẩn QCVN 41:2019 (nền xanh dương, viền trắng)
-        drawCircle(color = Color.White, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
-        drawCircle(color = Color(0xFF0284C7), radius = r - 1.dp.toPx(), center = Offset(cx, cy))
+            // Biển hiệu lệnh QCVN 41:2019 (R.301 / R.303): nền xanh lam chuẩn #0057B8, viền trắng
+            drawCircle(color = Color.White, radius = r + 1.5.dp.toPx(), center = Offset(cx, cy))
+            drawCircle(color = Color(0xFF0057B8), radius = r - 1.5.dp.toPx(), center = Offset(cx, cy))
 
-        val strokeW = w * 0.13f
-        val strokeStyle = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val arrowColor = Color.White
+            val strokeW = w * 0.145f
+            val strokeStyle = Stroke(width = strokeW, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+            val arrowColor = Color.White
 
-        when {
-            "đích" in tl || "tới nơi" in tl -> {
-                drawCircle(color = Color(0xFF10B981), radius = r * 0.48f, center = Offset(cx, cy))
-                drawCircle(color = Color.White, radius = r * 0.22f, center = Offset(cx, cy))
+            fun drawFilledTri(tip: Offset, left: Offset, right: Offset) {
+                val tri = Path().apply {
+                    moveTo(tip.x, tip.y)
+                    lineTo(left.x, left.y)
+                    lineTo(right.x, right.y)
+                    close()
+                }
+                drawPath(tri, arrowColor)
             }
-            "vòng xuyến" in tl || "bùng binh" in tl -> {
-                drawCircle(color = arrowColor, radius = r * 0.34f, center = Offset(cx, cy), style = strokeStyle)
-                val exit = Path().apply {
-                    moveTo(cx + r * 0.25f, cy - r * 0.25f)
-                    lineTo(cx + r * 0.56f, cy - r * 0.56f)
+
+            when {
+                "đích" in tl || "tới nơi" in tl -> {
+                    drawCircle(color = Color(0xFF10B981), radius = r * 0.52f, center = Offset(cx, cy))
+                    drawCircle(color = Color.White, radius = r * 0.24f, center = Offset(cx, cy))
                 }
-                drawPath(exit, arrowColor, style = strokeStyle)
+                "vòng xuyến" in tl || "bùng binh" in tl -> {
+                    // Biển R.303: 3 mũi tên cong ngược chiều kim đồng hồ
+                    val ringR = r * 0.50f
+                    val ringStroke = Stroke(width = w * 0.105f, cap = StrokeCap.Butt)
+                    val angles = listOf(20f, 140f, 260f)
+                    angles.forEach { startDeg ->
+                        drawArc(
+                            color = arrowColor,
+                            startAngle = startDeg,
+                            sweepAngle = 82f,
+                            useCenter = false,
+                            topLeft = Offset(cx - ringR, cy - ringR),
+                            size = Size(ringR * 2f, ringR * 2f),
+                            style = ringStroke
+                        )
+                        val tipRad = Math.toRadians((startDeg - 6.0)).toFloat()
+                        val baseRad = Math.toRadians((startDeg + 16.0)).toFloat()
+                        val tip = Offset(cx + ringR * kotlin.math.cos(tipRad), cy + ringR * kotlin.math.sin(tipRad))
+                        val lPt = Offset(cx + (ringR + r * 0.16f) * kotlin.math.cos(baseRad), cy + (ringR + r * 0.16f) * kotlin.math.sin(baseRad))
+                        val rPt = Offset(cx + (ringR - r * 0.16f) * kotlin.math.cos(baseRad), cy + (ringR - r * 0.16f) * kotlin.math.sin(baseRad))
+                        drawFilledTri(tip, lPt, rPt)
+                    }
+                }
+                "quay đầu" in tl -> {
+                    val p = Path().apply {
+                        moveTo(cx + r * 0.28f, cy + r * 0.52f)
+                        lineTo(cx + r * 0.28f, cy - r * 0.08f)
+                        quadraticTo(cx + r * 0.28f, cy - r * 0.44f, cx, cy - r * 0.44f)
+                        quadraticTo(cx - r * 0.28f, cy - r * 0.44f, cx - r * 0.28f, cy - r * 0.08f)
+                        lineTo(cx - r * 0.28f, cy + r * 0.26f)
+                    }
+                    drawPath(p, arrowColor, style = strokeStyle)
+                    drawFilledTri(
+                        Offset(cx - r * 0.28f, cy + r * 0.54f),
+                        Offset(cx - r * 0.52f, cy + r * 0.18f),
+                        Offset(cx - r * 0.04f, cy + r * 0.18f)
+                    )
+                }
+                "chếch" in tl && "trái" in tl -> {
+                    val shaft = Path().apply {
+                        moveTo(cx + r * 0.24f, cy + r * 0.54f)
+                        lineTo(cx + r * 0.24f, cy + r * 0.06f)
+                        lineTo(cx - r * 0.24f, cy - r * 0.34f)
+                    }
+                    drawPath(shaft, arrowColor, style = strokeStyle)
+                    drawFilledTri(
+                        Offset(cx - r * 0.48f, cy - r * 0.52f),
+                        Offset(cx - r * 0.44f, cy - r * 0.12f),
+                        Offset(cx - r * 0.06f, cy - r * 0.48f)
+                    )
+                }
+                "chếch" in tl && "phải" in tl -> {
+                    val shaft = Path().apply {
+                        moveTo(cx - r * 0.24f, cy + r * 0.54f)
+                        lineTo(cx - r * 0.24f, cy + r * 0.06f)
+                        lineTo(cx + r * 0.24f, cy - r * 0.34f)
+                    }
+                    drawPath(shaft, arrowColor, style = strokeStyle)
+                    drawFilledTri(
+                        Offset(cx + r * 0.48f, cy - r * 0.52f),
+                        Offset(cx + r * 0.06f, cy - r * 0.48f),
+                        Offset(cx + r * 0.44f, cy - r * 0.12f)
+                    )
+                }
+                "trái" in tl -> {
+                    // Biển R.301e/c: Rẽ trái vuông góc
+                    val shaft = Path().apply {
+                        moveTo(cx + r * 0.24f, cy + r * 0.54f)
+                        lineTo(cx + r * 0.24f, cy - r * 0.06f)
+                        lineTo(cx - r * 0.22f, cy - r * 0.06f)
+                    }
+                    drawPath(shaft, arrowColor, style = strokeStyle)
+                    drawFilledTri(
+                        Offset(cx - r * 0.56f, cy - r * 0.06f),
+                        Offset(cx - r * 0.18f, cy - r * 0.34f),
+                        Offset(cx - r * 0.18f, cy + r * 0.22f)
+                    )
+                }
+                "phải" in tl -> {
+                    // Biển R.301d/b: Rẽ phải vuông góc
+                    val shaft = Path().apply {
+                        moveTo(cx - r * 0.24f, cy + r * 0.54f)
+                        lineTo(cx - r * 0.24f, cy - r * 0.06f)
+                        lineTo(cx + r * 0.22f, cy - r * 0.06f)
+                    }
+                    drawPath(shaft, arrowColor, style = strokeStyle)
+                    drawFilledTri(
+                        Offset(cx + r * 0.56f, cy - r * 0.06f),
+                        Offset(cx + r * 0.18f, cy - r * 0.34f),
+                        Offset(cx + r * 0.18f, cy + r * 0.22f)
+                    )
+                }
+                else -> {
+                    // Biển R.301a: Đi thẳng
+                    val shaft = Path().apply {
+                        moveTo(cx, cy + r * 0.56f)
+                        lineTo(cx, cy - r * 0.22f)
+                    }
+                    drawPath(shaft, arrowColor, style = strokeStyle)
+                    drawFilledTri(
+                        Offset(cx, cy - r * 0.58f),
+                        Offset(cx - r * 0.28f, cy - r * 0.18f),
+                        Offset(cx + r * 0.28f, cy - r * 0.18f)
+                    )
+                }
             }
-            "quay đầu" in tl -> {
-                val p = Path().apply {
-                    moveTo(cx + r * 0.28f, cy + r * 0.52f)
-                    lineTo(cx + r * 0.28f, cy - r * 0.10f)
-                    quadraticTo(cx + r * 0.28f, cy - r * 0.45f, cx, cy - r * 0.45f)
-                    quadraticTo(cx - r * 0.28f, cy - r * 0.45f, cx - r * 0.28f, cy - r * 0.05f)
-                    lineTo(cx - r * 0.28f, cy + r * 0.38f)
-                }
-                drawPath(p, arrowColor, style = strokeStyle)
-                val head = Path().apply {
-                    moveTo(cx - r * 0.48f, cy + r * 0.18f)
-                    lineTo(cx - r * 0.28f, cy + r * 0.42f)
-                    lineTo(cx - r * 0.08f, cy + r * 0.18f)
-                }
-                drawPath(head, arrowColor, style = strokeStyle)
-            }
-            "chếch" in tl && "trái" in tl -> {
-                val shaft = Path().apply {
-                    moveTo(cx + r * 0.22f, cy + r * 0.52f)
-                    lineTo(cx + r * 0.22f, cy + r * 0.05f)
-                    lineTo(cx - r * 0.34f, cy - r * 0.42f)
-                }
-                drawPath(shaft, arrowColor, style = strokeStyle)
-                val head = Path().apply {
-                    moveTo(cx - r * 0.42f, cy - r * 0.14f)
-                    lineTo(cx - r * 0.38f, cy - r * 0.46f)
-                    lineTo(cx - r * 0.06f, cy - r * 0.42f)
-                }
-                drawPath(head, arrowColor, style = strokeStyle)
-            }
-            "chếch" in tl && "phải" in tl -> {
-                val shaft = Path().apply {
-                    moveTo(cx - r * 0.22f, cy + r * 0.52f)
-                    lineTo(cx - r * 0.22f, cy + r * 0.05f)
-                    lineTo(cx + r * 0.34f, cy - r * 0.42f)
-                }
-                drawPath(shaft, arrowColor, style = strokeStyle)
-                val head = Path().apply {
-                    moveTo(cx + r * 0.06f, cy - r * 0.42f)
-                    lineTo(cx + r * 0.38f, cy - r * 0.46f)
-                    lineTo(cx + r * 0.42f, cy - r * 0.14f)
-                }
-                drawPath(head, arrowColor, style = strokeStyle)
-            }
-            "trái" in tl -> {
-                val shaft = Path().apply {
-                    moveTo(cx + r * 0.22f, cy + r * 0.52f)
-                    lineTo(cx + r * 0.22f, cy - r * 0.08f)
-                    lineTo(cx - r * 0.42f, cy - r * 0.08f)
-                }
-                drawPath(shaft, arrowColor, style = strokeStyle)
-                val head = Path().apply {
-                    moveTo(cx - r * 0.20f, cy - r * 0.32f)
-                    lineTo(cx - r * 0.46f, cy - r * 0.08f)
-                    lineTo(cx - r * 0.20f, cy + r * 0.16f)
-                }
-                drawPath(head, arrowColor, style = strokeStyle)
-            }
-            "phải" in tl -> {
-                val shaft = Path().apply {
-                    moveTo(cx - r * 0.22f, cy + r * 0.52f)
-                    lineTo(cx - r * 0.22f, cy - r * 0.08f)
-                    lineTo(cx + r * 0.42f, cy - r * 0.08f)
-                }
-                drawPath(shaft, arrowColor, style = strokeStyle)
-                val head = Path().apply {
-                    moveTo(cx + r * 0.20f, cy - r * 0.32f)
-                    lineTo(cx + r * 0.46f, cy - r * 0.08f)
-                    lineTo(cx + r * 0.20f, cy + r * 0.16f)
-                }
-                drawPath(head, arrowColor, style = strokeStyle)
-            }
-            else -> {
-                val shaft = Path().apply {
-                    moveTo(cx, cy + r * 0.54f)
-                    lineTo(cx, cy - r * 0.46f)
-                }
-                drawPath(shaft, arrowColor, style = strokeStyle)
-                val head = Path().apply {
-                    moveTo(cx - r * 0.28f, cy - r * 0.18f)
-                    lineTo(cx, cy - r * 0.50f)
-                    lineTo(cx + r * 0.28f, cy - r * 0.18f)
-                }
-                drawPath(head, arrowColor, style = strokeStyle)
-            }
+        }
+        if (exitBadge != null) {
+            Text(
+                text = exitBadge,
+                color = Color(0xFFFDE047),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Black
+            )
         }
     }
 }

@@ -653,6 +653,7 @@ object RoutingClient {
                         val loc = man.getJSONArray("location")
                         val type = man.optString("type", "continue")
                         val mod = man.optString("modifier", "")
+                        val exitNum = man.optInt("exit", 0)
                         val rawRoad = st.optString("name", "")
                         val road = rawRoad.ifBlank { "Đường phía trước" }
                         if (rawRoad.isNotBlank() && !majorRoads.contains(rawRoad) && majorRoads.size < 4) {
@@ -676,7 +677,7 @@ object RoutingClient {
                         }
                         stepsList.add(
                             RouteStep(
-                                instruction = translateManeuver(type, mod, road),
+                                instruction = translateManeuver(type, mod, road, exitNum),
                                 roadName = road,
                                 distanceMeters = dist,
                                 lat = loc.getDouble(1),
@@ -1146,7 +1147,7 @@ object RoutingClient {
         }.getOrDefault(emptyList())
     }
 
-    private fun translateManeuver(type: String, modifier: String, road: String): String {
+    private fun translateManeuver(type: String, modifier: String, road: String, exitNum: Int = 0): String {
         val dir = when (modifier) {
             "left" -> "Rẽ trái"
             "slight left" -> "Chếch sang trái"
@@ -1160,7 +1161,12 @@ object RoutingClient {
         return when (type) {
             "depart" -> "Xuất phát theo $road"
             "arrive" -> "Đã đến điểm đích"
-            "roundabout" -> "Vào vòng xuyến, ra lối $road"
+            "roundabout", "rotary", "exit roundabout", "exit rotary" -> if (exitNum > 0) {
+                if (road.isNotBlank() && road != "Đường phía trước") "Vào vòng xuyến, ra lối thứ $exitNum vào $road"
+                else "Vào vòng xuyến, ra lối thứ $exitNum"
+            } else {
+                "Vào vòng xuyến, ra lối $road"
+            }
             else -> "$dir vào $road"
         }
     }

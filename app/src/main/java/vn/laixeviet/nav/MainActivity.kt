@@ -285,6 +285,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var lastCarIconRotate by remember { mutableFloatStateOf(-999f) }
             var liveRoadInfo by remember { mutableStateOf<RoadSpeedInfo?>(null) }
             var activeSignOverrideLimit by remember { mutableStateOf<Int?>(null) }
+            var activeSignOverrideLat by remember { mutableDoubleStateOf(0.0) }
+            var activeSignOverrideLon by remember { mutableDoubleStateOf(0.0) }
+            var lastLiveRoadSpeedKmh by remember { mutableIntStateOf(-1) }
             val initialSaved = remember { SettingsStore.load(this@MainActivity) }
             var settings by remember { mutableStateOf(initialSaved.first) }
             val currentVehicleBitmap = remember(settings.vehicleIconStyle, settings.vehicleColor) {
@@ -1167,15 +1170,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             LaunchedEffect(cameraAlerts) {
-                val passed = cameraAlerts.firstOrNull { it.distanceMeters <= 45 }
+                val passed = cameraAlerts.firstOrNull { it.distanceMeters <= 55 }
+                    ?: safetyPoints.firstOrNull {
+                        (it.category == SafetyCategory.BIEN_BAO || it.category == SafetyCategory.CAMERA_TOC_DO) &&
+                            it.speedLimitKmh > 0 &&
+                            RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) <= 55.0
+                    }?.let { SafetyAlert(it, 0) }
                 if (passed != null) {
                     val t = passed.point.title.lowercase()
                     if ("hết" in t || "kết thúc" in t || "dp.134" in t || "r.421" in t) {
                         activeSignOverrideLimit = null
-                    } else if (passed.point.category == SafetyCategory.BIEN_BAO && passed.point.speedLimitKmh > 0) {
+                    } else if ((passed.point.category == SafetyCategory.BIEN_BAO || passed.point.category == SafetyCategory.CAMERA_TOC_DO) && passed.point.speedLimitKmh > 0) {
                         activeSignOverrideLimit = passed.point.speedLimitKmh
+                        activeSignOverrideLat = passed.point.lat
+                        activeSignOverrideLon = passed.point.lon
                     }
                 }
+                if (activeSignOverrideLimit != null && activeSignOverrideLat != 0.0) {
+                    val distFromSign = RoutingClient.haversineMeters(smoothLat, smoothLon, activeSignOverrideLat, activeSignOverrideLon)
+                    if (distFromSign > 800.0) {
+                        activeSignOverrideLimit = null
+                    }
+                }
+            }
+
+            LaunchedEffect(liveRoadInfo?.speedLimitKmh) {
+                val newSpd = liveRoadInfo?.speedLimitKmh ?: -1
+                if (newSpd > 0 && lastLiveRoadSpeedKmh > 0 && newSpd != lastLiveRoadSpeedKmh) {
+                    activeSignOverrideLimit = null
+                }
+                if (newSpd > 0) lastLiveRoadSpeedKmh = newSpd
             }
 
             LaunchedEffect(currentStep, upcomingSpeedSign, cameraAlerts, liveRoadInfo, activeSignOverrideLimit, settings.vehicleType) {
@@ -1183,8 +1207,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val sign = upcomingSpeedSign
                 val baseLimit = when {
                     activeSignOverrideLimit != null -> activeSignOverrideLimit!!
-                    sign != null && sign.distanceMeters <= 180 -> sign.point.speedLimitKmh
-                    nearestCam != null && nearestCam.distanceMeters <= 180 && nearestCam.point.speedLimitKmh > 0 -> nearestCam.point.speedLimitKmh
+                    sign != null && sign.distanceMeters <= 40 -> sign.point.speedLimitKmh
+                    nearestCam != null && nearestCam.distanceMeters <= 40 && nearestCam.point.speedLimitKmh > 0 -> nearestCam.point.speedLimitKmh
                     liveRoadInfo != null -> liveRoadInfo!!.speedLimitKmh
                     currentStep != null -> currentStep.speedLimitKmh
                     else -> 50
@@ -1686,9 +1710,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     lastLockPerp = null
                 lastCarGeoLat = 0.0
                 lastCarGeoLon = 0.0
+                val mapCarScale = (74f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                     style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
-                        PropertyFactory.iconSize(settings.vehicleIconScale)
+                        PropertyFactory.iconSize(mapCarScale)
+                    )
+                    style.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(
+                        PropertyFactory.circleRadius(22f * settings.vehicleIconScale)
                     )
                 }
             }
@@ -1890,9 +1918,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 lastCarGeoLon = 0.0
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
+                val initMapCarScale = (74f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
                     PropertyFactory.visibility(initVis),
-                    PropertyFactory.circleRadius(22f),
+                    PropertyFactory.circleRadius(22f * settings.vehicleIconScale),
                     PropertyFactory.circleColor("#38BDF8"),
                     PropertyFactory.circleOpacity(0.20f),
                     PropertyFactory.circleTranslate(arrayOf(0f, -22f))
@@ -1906,7 +1935,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconRotationAlignment("map"),
                     PropertyFactory.iconPitchAlignment("viewport"),
                     PropertyFactory.iconRotate(carBearing.toFloat()),
-                    PropertyFactory.iconSize(settings.vehicleIconScale)
+                    PropertyFactory.iconSize(initMapCarScale)
                 ))
             }
 
