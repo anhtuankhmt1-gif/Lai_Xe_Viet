@@ -277,7 +277,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var simSpeedKmh by remember { mutableIntStateOf(58) }
             var simIndex by remember { mutableIntStateOf(0) }
             var isFollowGps by remember { mutableStateOf(true) }
-            var isNorthUp by remember { mutableStateOf(true) }
+            var isNorthUp by remember { mutableStateOf(false) }
             var isRouteOverview by remember { mutableStateOf(false) }
             var hasLocationPerm by remember {
                 mutableStateOf(
@@ -449,11 +449,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun enterNavigationState() {
                 isNavigating = true
                 isFollowGps = true
+                isNorthUp = false
                 isRouteOverview = false
                 manualZoomUntilMs = 0L
                 val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                 mapZoomLevel = targetZ
-                val camBearing = if (isNorthUp) 0.0 else carBearing
+                val camBearing = carBearing
                 mapRef?.animateCamera(
                     CameraUpdateFactory.newCameraPosition(
                         buildCarCameraPosition(
@@ -1058,14 +1059,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val mvH = (mapViewRef?.height ?: 0).toFloat()
                     if (mvH > 0f) {
                         val density = resources.displayMetrics.density
-                        val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 135f * density)
-                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 30f else 6f) * density
+                        val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 105f * density)
+                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else 2f) * density
                         val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
                         if (curScreen != null) {
                             val errY = desiredCarY - curScreen.y
-                            if (kotlin.math.abs(errY) > 3f) {
-                                val step = errY * 0.28 * Math.pow(2.0, 16.0 - mapZoomLevel)
-                                lookAheadMeters = (lookAheadMeters + step).coerceIn(15.0, 4500.0)
+                            if (kotlin.math.abs(errY) > 2f) {
+                                val step = errY * 0.45 * Math.pow(2.0, 16.0 - mapZoomLevel)
+                                lookAheadMeters = (lookAheadMeters + step).coerceIn(10.0, 6000.0)
                             }
                         }
                     }
@@ -1607,6 +1608,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         onToggleFollowGps = {
                         isRouteOverview = false
                         isFollowGps = true
+                        isNorthUp = false
                         manualZoomUntilMs = 0L
                         val targetZ = RoutingClient.smartZoomForSpeed(speedKmh)
                         mapZoomLevel = targetZ

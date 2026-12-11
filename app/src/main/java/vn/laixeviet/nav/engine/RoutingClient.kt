@@ -507,35 +507,40 @@ object RoutingClient {
         for (ep in endpoints) {
             val res = queryOsrmUrl(ep, destName, toLat, toLon).toMutableList()
             if (res.isNotEmpty()) {
-                if (res.size == 1) {
-                    val baseCoords = res[0].coordinates
-                    val mid = baseCoords.getOrNull(baseCoords.size / 2) ?: ((fromLat + toLat) / 2.0 to (fromLon + toLon) / 2.0)
-                    val totalMeters = res[0].totalDistanceMeters.toDouble().coerceAtLeast(2000.0)
-                    val offsetMeters = (totalMeters * 0.08).coerceIn(1200.0, 15000.0)
-                    val brg = bearingBetween(fromLat, fromLon, toLat, toLon)
-                    val viaCandidates = listOf(brg + 90.0, brg - 90.0).map { sideBrg ->
-                        val rad = Math.toRadians(sideBrg)
-                        val vLat = mid.first + (offsetMeters * cos(rad)) / 111320.0
-                        val vLon = mid.second + (offsetMeters * sin(rad)) / (111320.0 * cos(Math.toRadians(mid.first)).coerceAtLeast(0.2))
-                        vLat to vLon
+                if (res.size < 3) {
+                    val baseDist = res[0].totalDistanceMeters.toDouble().coerceAtLeast(1000.0)
+                    val baseDur = res[0].totalDurationSec.toDouble().coerceAtLeast(60.0)
+                    val smartAltUrls = buildList {
+                        if (!avoidMotorways) {
+                            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&exclude=motorway")
+                        }
+                        if (!avoidTolls) {
+                            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&exclude=toll")
+                        }
+                        val baseCoords = res[0].coordinates
+                        val mid = baseCoords.getOrNull(baseCoords.size / 2) ?: ((fromLat + toLat) / 2.0 to (fromLon + toLon) / 2.0)
+                        val offsetMeters = (baseDist * 0.035).coerceIn(600.0, 4500.0)
+                        val brg = bearingBetween(fromLat, fromLon, toLat, toLon)
+                        listOf(brg - 90.0, brg + 90.0).forEach { sideBrg ->
+                            val rad = Math.toRadians(sideBrg)
+                            val vLat = mid.first + (offsetMeters * cos(rad)) / 111320.0
+                            val vLon = mid.second + (offsetMeters * sin(rad)) / (111320.0 * cos(Math.toRadians(mid.first)).coerceAtLeast(0.2))
+                            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$vLon,$vLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed")
+                        }
                     }
                     val altRoutes = coroutineScope {
-                        viaCandidates.mapIndexed { idx, (vLat, vLon) ->
-                            async {
-                                val viaUrl = "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$vLon,$vLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed"
-                                queryOsrmUrl(viaUrl, destName, toLat, toLon).firstOrNull()?.let { r ->
-                                    idx to r
-                                }
-                            }
+                        smartAltUrls.map { u ->
+                            async { queryOsrmUrl(u, destName, toLat, toLon).firstOrNull() }
                         }.mapNotNull { it.await() }
                     }
-                    for ((idx, alt) in altRoutes) {
+                    for (alt in altRoutes) {
+                        val reasonable = alt.totalDistanceMeters <= baseDist * 1.40 && alt.totalDurationSec <= baseDur * 1.50
                         val isDup = res.any { existing ->
                             kotlin.math.abs(existing.totalDistanceMeters - alt.totalDistanceMeters) < 250 &&
                                 kotlin.math.abs(existing.totalDurationSec - alt.totalDurationSec) < 30
                         }
-                        if (!isDup && res.size < 3) {
-                            res.add(alt.copy(routeLabel = "Tuyến thay thế ${res.size}"))
+                        if (reasonable && !isDup && res.size < 3) {
+                            res.add(alt)
                         }
                     }
                 }
