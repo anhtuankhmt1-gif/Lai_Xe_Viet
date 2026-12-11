@@ -1294,39 +1294,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val isActiveDrive = isNavigating || isSimulating || speedKmh >= 5
                 if (!isActiveDrive) return@LaunchedEffect
                 val nowMs = System.currentTimeMillis()
-                val prevPt = activeSpokenAlertPoint
-                if (prevPt != null) {
-                    val still = cameraAlerts.firstOrNull { it.point.id == prevPt.id }
-                    val distToPrev = RoutingClient.haversineMeters(smoothLat, smoothLon, prevPt.lat, prevPt.lon)
-                    val passed = (still != null && still.distanceMeters <= 35) || (still == null && distToPrev <= 45.0)
-                    if (passed) {
-                        activeSpokenAlertPoint = null
-                        val lastExit = spokenExitTimes[prevPt.id] ?: 0L
-                        if (nowMs - lastExit > 300_000L) {
-                            spokenExitTimes[prevPt.id] = nowMs
-                            val exitMsg = buildExitVoiceAlert(prevPt)
-                            if (exitMsg != null) {
-                                speakIfAllowed(exitMsg, isAlert = true, utteranceId = "cam_exit")
-                            }
-                        }
-                    } else if (still == null && distToPrev > 120.0) {
-                        activeSpokenAlertPoint = null
-                    }
-                }
                 val camFirst = cameraAlerts.firstOrNull {
                     it.point.category != SafetyCategory.BIEN_BAO &&
                         it.distanceMeters in 45..650 &&
                         nowMs - (spokenAlertTimes[it.point.id] ?: 0L) > 300_000L
                 }
-                val first = camFirst ?: cameraAlerts.firstOrNull {
-                    it.distanceMeters in 45..600 &&
-                        nowMs - (spokenAlertTimes[it.point.id] ?: 0L) > 300_000L
-                }
-                if (first != null) {
-                    spokenAlertTimes[first.point.id] = nowMs
-                    val msg = buildConciseVoiceAlert(first.point)
+                if (camFirst != null) {
+                    spokenAlertTimes[camFirst.point.id] = nowMs
+                    val msg = buildConciseVoiceAlert(camFirst.point)
                     if (msg != null) {
-                        activeSpokenAlertPoint = first.point
+                        activeSpokenAlertPoint = camFirst.point
                         speakIfAllowed(msg, isAlert = true, utteranceId = "cam_near")
                     }
                 }
@@ -2211,15 +2188,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     true
                                 }
                                 map.addOnMapClickListener { point ->
-                                    if (routes.isNotEmpty()) {
-                                        val tapThresholdM = maxOf(65.0, 34.0 * Math.pow(2.0, 16.0 - mapZoomLevel))
-                                        var bestAltIdx = -1
-                                        var bestAltDist = Double.MAX_VALUE
+                                    val currentRoutes = routes
+                                    if (currentRoutes.isNotEmpty()) {
+                                        val screenPt = runCatching { map.projection.toScreenLocation(point) }.getOrNull()
+                                        val renderedAltIdx = if (screenPt != null) {
+                                            val box = android.graphics.RectF(screenPt.x - 42f, screenPt.y - 42f, screenPt.x + 42f, screenPt.y + 42f)
+                                            runCatching {
+                                                map.queryRenderedFeatures(box, "alt-route-layer")
+                                                    .firstOrNull()
+                                                    ?.getNumberProperty("routeIndex")
+                                                    ?.toInt()
+                                            }.getOrNull()
+                                        } else null
+
+                                        val curZoom = map.cameraPosition.zoom
+                                        val tapThresholdM = maxOf(85.0, 48.0 * Math.pow(2.0, 16.0 - curZoom))
+                                        var bestAltIdx = renderedAltIdx?.takeIf { it in currentRoutes.indices && it != selectedRouteIndex } ?: -1
+                                        var bestAltDist = if (bestAltIdx >= 0) 0.0 else Double.MAX_VALUE
                                         var minAnyDist = Double.MAX_VALUE
-                                        routes.forEachIndexed { idx, r ->
+                                        currentRoutes.forEachIndexed { idx, r ->
                                             val d = RoutingClient.minDistanceToRouteSegmentsMeters(point.latitude, point.longitude, r.coordinates)
                                             if (d < minAnyDist) minAnyDist = d
-                                            if (idx != selectedRouteIndex && d < bestAltDist) {
+                                            if (bestAltIdx < 0 && idx != selectedRouteIndex && d < bestAltDist) {
                                                 bestAltDist = d
                                                 bestAltIdx = idx
                                             }
@@ -2228,19 +2218,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             selectedRouteIndex = bestAltIdx
                                             simIndex = 0
                                             currentStepIndex = 1
-                                            val chosen = routes[bestAltIdx]
+                                            val chosen = currentRoutes[bestAltIdx]
                                             val km = chosen.totalDistanceMeters / 1000.0
                                             val mins = (chosen.totalDurationSec / 60).coerceAtLeast(1)
                                             aiReplyBanner = String.format("✓ Đã chọn Tuyến %d (%.1f km · %d phút)", bestAltIdx + 1, km, mins)
                                             speakIfAllowed("Đã chọn tuyến ${bestAltIdx + 1}", isAlert = false, utteranceId = "route_tap")
                                             return@addOnMapClickListener true
                                         }
-                                        val curRoute = activeRoute
+                                        val curRoute = currentRoutes.getOrNull(selectedRouteIndex)
                                         if (!isNavigating && curRoute != null && minAnyDist > tapThresholdM) {
                                             aiReplyBanner = "⏳ Đang tính tuyến tự chọn qua điểm vừa chạm..."
                                             scope.launch {
                                                 val customRoute = RoutingClient.fetchRoadRouteVia(
-                                                    smoothLat, smoothLon,
+                                                    carLat, carLon,
                                                     point.latitude, point.longitude,
                                                     curRoute.destLat, curRoute.destLon,
                                                     curRoute.destinationName,

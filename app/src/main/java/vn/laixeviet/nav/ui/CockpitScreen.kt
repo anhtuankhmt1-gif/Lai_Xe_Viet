@@ -444,41 +444,44 @@ fun CockpitOverlay(
                             aiBtnOffsetY = (aiBtnOffsetY + dragAmount.y).coerceIn(minY, maxY)
                         }
                     }
-                    .size(56.dp)
+                    .size(58.dp)
                     .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0x9938BDF8), Color(0x884F46E5), Color(0x661E1B4B))
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xAD2563EB), Color(0xAD7C3AED), Color(0x99DB2777))
                         ),
                         CircleShape
                     )
                     .clickable { cb.onOpenAiOverlay() },
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.size(32.dp)) {
+                Canvas(modifier = Modifier.size(34.dp)) {
                     val w = size.width
                     val h = size.height
-                    val cx = w / 2f
-                    val cy = h / 2f
-                    drawCircle(
-                        color = Color(0x55FFFFFF),
-                        radius = w * 0.42f,
-                        style = Stroke(width = 1.6f)
-                    )
-                    val rOuter = w * 0.34f
-                    val rInner = w * 0.11f
-                    val star = Path().apply {
-                        moveTo(cx, cy - rOuter)
-                        lineTo(cx + rInner, cy - rInner)
-                        lineTo(cx + rOuter, cy)
-                        lineTo(cx + rInner, cy + rInner)
-                        lineTo(cx, cy + rOuter)
-                        lineTo(cx - rInner, cy + rInner)
-                        lineTo(cx - rOuter, cy)
-                        lineTo(cx - rInner, cy - rInner)
+                    val cx = w * 0.46f
+                    val cy = h * 0.54f
+                    val r = w * 0.38f
+                    val mainSpark = Path().apply {
+                        moveTo(cx, cy - r)
+                        quadraticTo(cx, cy, cx + r, cy)
+                        quadraticTo(cx, cy, cx, cy + r)
+                        quadraticTo(cx, cy, cx - r, cy)
+                        quadraticTo(cx, cy, cx, cy - r)
                         close()
                     }
-                    drawPath(star, color = Color.White)
-                    drawCircle(color = Color(0xFFBAE6FD), radius = w * 0.06f, center = Offset(cx + w * 0.28f, cy - h * 0.28f))
+                    drawPath(mainSpark, color = Color.White)
+
+                    val sx = w * 0.78f
+                    val sy = h * 0.24f
+                    val sr = w * 0.16f
+                    val miniSpark = Path().apply {
+                        moveTo(sx, sy - sr)
+                        quadraticTo(sx, sy, sx + sr, sy)
+                        quadraticTo(sx, sy, sx, sy + sr)
+                        quadraticTo(sx, sy, sx - sr, sy)
+                        quadraticTo(sx, sy, sx, sy - sr)
+                        close()
+                    }
+                    drawPath(miniSpark, color = Color(0xFFE0F2FE))
                 }
             }
         }
@@ -1257,18 +1260,16 @@ private fun CockpitBottomArea(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val segInfo = buildString {
-                            if (activeRoute.summaryRoads.isNotBlank()) append(activeRoute.summaryRoads)
-                            if (state.estimatedTollVnd > 0) {
-                                if (isNotEmpty()) append(" · ")
-                                append("BOT ~${formatTollVnd(state.estimatedTollVnd)}")
-                            }
-                        }.ifBlank { "Giới hạn ${state.speedLimitKmh} km/h · An toàn ${state.safeDistanceMeters}m" }
+                        val curLocationText = if (state.currentRoadName.isNotBlank()) {
+                            "📍 ${state.currentRoadName}"
+                        } else {
+                            "📍 Giới hạn ${state.speedLimitKmh} km/h"
+                        }
                         Text(
-                            segInfo,
-                            color = Color(0xFF475569),
+                            curLocationText,
+                            color = Color(0xFF334155),
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
                             maxLines = 1,
