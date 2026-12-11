@@ -1506,7 +1506,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (mvH > 0f && kotlin.math.abs(bErr) < 4.0) {
                         val density = resources.displayMetrics.density
                         val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 105f * density)
-                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else (34f * settings.vehicleIconScale)) * density
+                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else (29f * settings.vehicleFollowScale)) * density
                         val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
                         if (curScreen != null) {
                             val errY = desiredCarY - curScreen.y
@@ -1743,14 +1743,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, settings.vehicleIconSize, settings.vehicleIconScale, mapRef) {
+            LaunchedEffect(settings.vehicleIconStyle, settings.vehicleColor, settings.vehicleIconSize, settings.vehicleIconScale, settings.vehicleFreeScale, mapRef) {
                 mapRef?.getStyle { style ->
                     val useComposeCar = isFollowGps && !isNorthUp && !isRouteOverview
                     val vis = if (useComposeCar) Property.NONE else Property.VISIBLE
                     lastLockPerp = useComposeCar
                     lastCarGeoLat = 0.0
                     lastCarGeoLon = 0.0
-                    val mapCarScale = (68f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
+                    val mapCarScale = (58f * resources.displayMetrics.density / 156f) * settings.vehicleFreeScale
                     style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                     style.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
                         PropertyFactory.visibility(vis),
@@ -1758,7 +1758,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     )
                     style.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(
                         PropertyFactory.visibility(vis),
-                        PropertyFactory.circleRadius(22f * settings.vehicleIconScale)
+                        PropertyFactory.circleRadius(20f * settings.vehicleFreeScale)
                     )
                 }
                 if (isFollowGps) syncCarAndCamera(carLat, carLon, carBearing, true)
@@ -1972,10 +1972,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 lastCarGeoLon = 0.0
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
-                val initMapCarScale = (74f * resources.displayMetrics.density / 156f) * settings.vehicleIconScale
+                val initMapCarScale = (58f * resources.displayMetrics.density / 156f) * settings.vehicleFreeScale
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
                     PropertyFactory.visibility(initVis),
-                    PropertyFactory.circleRadius(24f * settings.vehicleIconScale),
+                    PropertyFactory.circleRadius(20f * settings.vehicleFreeScale),
                     PropertyFactory.circleColor("#0F172A"),
                     PropertyFactory.circleOpacity(0.26f)
                 ))
@@ -2962,7 +2962,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         for (y in 0 until h) {
             val row = y * w
             for (x in 0 until w) {
-                if ((pixels[row + x] ushr 24) > 10) {
+                if ((pixels[row + x] ushr 24) > 36) {
                     if (x < minX) minX = x
                     if (x > maxX) maxX = x
                     if (y < minY) minY = y

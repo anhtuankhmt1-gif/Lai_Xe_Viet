@@ -66,6 +66,8 @@ data class AppSettings(
     val vehicleColor: VehicleColor = VehicleColor.YELLOW,
     val vehicleIconSize: VehicleIconSize = VehicleIconSize.LARGE,
     val vehicleIconScale: Float = 1.25f,
+    val vehicleFollowScale: Float = 1.15f,
+    val vehicleFreeScale: Float = 1.15f,
     val offlineModeEnabled: Boolean = false,
     val autoCacheRouteTiles: Boolean = true,
     // Cài đặt cảnh báo
@@ -126,6 +128,8 @@ object SettingsStore {
             vehicleColor = enumValueOrDefault(p.getString("vehicleColor", null), def.vehicleColor),
             vehicleIconSize = enumValueOrDefault(p.getString("vehicleIconSize", null), def.vehicleIconSize),
             vehicleIconScale = p.getFloat("vehicleIconScale", def.vehicleIconScale),
+            vehicleFollowScale = p.getFloat("vehicleFollowScale", p.getFloat("vehicleIconScale", def.vehicleFollowScale)),
+            vehicleFreeScale = p.getFloat("vehicleFreeScale", p.getFloat("vehicleIconScale", def.vehicleFreeScale)),
             offlineModeEnabled = p.getBoolean("offlineModeEnabled", def.offlineModeEnabled),
             autoCacheRouteTiles = p.getBoolean("autoCacheRouteTiles", def.autoCacheRouteTiles),
             dingOnAlert = p.getBoolean("dingOnAlert", def.dingOnAlert),
@@ -180,6 +184,8 @@ object SettingsStore {
             putString("vehicleColor", settings.vehicleColor.name)
             putString("vehicleIconSize", settings.vehicleIconSize.name)
             putFloat("vehicleIconScale", settings.vehicleIconScale)
+            putFloat("vehicleFollowScale", settings.vehicleFollowScale)
+            putFloat("vehicleFreeScale", settings.vehicleFreeScale)
             putBoolean("offlineModeEnabled", settings.offlineModeEnabled)
             putBoolean("autoCacheRouteTiles", settings.autoCacheRouteTiles)
             putBoolean("dingOnAlert", settings.dingOnAlert)
