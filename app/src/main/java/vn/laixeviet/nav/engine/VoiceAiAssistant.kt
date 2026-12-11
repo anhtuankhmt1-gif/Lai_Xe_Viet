@@ -256,19 +256,26 @@ object VoiceAiAssistant {
         var cleaned = raw.trim()
         val politeFillers = listOf(
             "làm ơn ", "giúp tôi ", "giúp mình ", "cho tôi ", "cho mình ",
-            "mình muốn ", "tôi muốn ", "bạn ơi ", "em ơi ", "trợ lý ơi ", "hãy "
+            "mình muốn ", "tôi muốn ", "bạn ơi ", "em ơi ", "trợ lý ơi ", "hãy ",
+            "chỉ giúp ", "tìm giúp ", "mở bản đồ ", "lộ trình "
         )
-        for (f in politeFillers) {
-            if (cleaned.lowercase().startsWith(f)) {
-                cleaned = cleaned.substring(f.length).trim()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (f in politeFillers) {
+                if (cleaned.lowercase().startsWith(f)) {
+                    cleaned = cleaned.substring(f.length).trim()
+                    changed = true
+                }
             }
         }
         val prefixes = listOf(
             "tìm đường đến ", "tìm đường đi ", "tìm đường tới ", "tìm đường về ", "tìm đường qua ",
             "dẫn đường đến ", "dẫn đường đi ", "dẫn đường tới ", "dẫn đường về ", "dẫn đường qua ",
             "chỉ đường đến ", "chỉ đường đi ", "chỉ đường tới ", "chỉ đường về ", "chỉ đường qua ",
-            "đi đến ", "đi tới ", "đi về ", "chạy đến ", "chạy tới ",
-            "tới ", "đến ", "về ", "tìm "
+            "bản đồ tới ", "bản đồ đến ", "đường đi ", "đường tới ", "đường đến ",
+            "đi đến ", "đi tới ", "đi về ", "chạy đến ", "chạy tới ", "qua ",
+            "địa chỉ ", "địa điểm ", "tới ", "đến ", "về ", "tìm "
         )
         val lower = cleaned.lowercase()
         for (p in prefixes) {
@@ -277,12 +284,20 @@ object VoiceAiAssistant {
                 break
             }
         }
-        val trailingFillers = listOf(" nhé", " nha", " giúp tôi", " giùm", " với", " đi")
+        val trailingFillers = listOf(" nhé", " nha", " giúp tôi", " giúp mình", " giùm", " với", " đi", " gần đây", " quanh đây")
         for (t in trailingFillers) {
             if (cleaned.lowercase().endsWith(t)) {
                 cleaned = cleaned.substring(0, cleaned.length - t.length).trim()
             }
         }
-        return cleaned
+        return when (normalizeVi(cleaned)) {
+            "sai gon", "tphcm", "tp hcm", "ho chi minh" -> "TP. Hồ Chí Minh"
+            "ha noi" -> "Hà Nội"
+            "da nang" -> "Đà Nẵng"
+            "nha trang" -> "TP. Nha Trang"
+            "da lat" -> "TP. Đà Lạt"
+            "phan rang" -> "Phan Rang"
+            else -> cleaned
+        }
     }
 }

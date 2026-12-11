@@ -473,7 +473,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 isNorthUp = false
                 isRouteOverview = false
                 manualZoomUntilMs = 0L
-                val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
+                val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
                 mapZoomLevel = targetZ
                 val camBearing = carBearing
                 mapRef?.animateCamera(
@@ -1125,7 +1126,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(cameraAlerts, audioMode, settings.dingOnAlert) {
+            LaunchedEffect(cameraAlerts, audioMode, settings.dingOnAlert, isNavigating, isSimulating, speedKmh) {
+                val isActiveDrive = isNavigating || isSimulating || speedKmh >= 5
+                if (!isActiveDrive) return@LaunchedEffect
                 val prevId = activeSpokenAlertId
                 if (prevId != null) {
                     val still = cameraAlerts.firstOrNull { it.point.id == prevId }
@@ -1147,7 +1150,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(nearestToll, audioMode, settings.dingOnAlert) {
+            LaunchedEffect(nearestToll, audioMode, settings.dingOnAlert, isNavigating, isSimulating, speedKmh) {
+                if (!isNavigating && !isSimulating && speedKmh < 5) return@LaunchedEffect
                 val tollPair = nearestToll ?: return@LaunchedEffect
                 if (tollPair.second <= 1200 && spokenTollId != tollPair.first.id) {
                     spokenTollId = tollPair.first.id
@@ -1267,8 +1271,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { loc ->
                                 if (loc != null) applyGpsLocation(loc)
                             }
-                            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
-                                .setMinUpdateIntervalMillis(500L)
+                            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
+                                .setMinUpdateIntervalMillis(1000L)
+                                .setMinUpdateDistanceMeters(4f)
                                 .build()
                             client.requestLocationUpdates(req, callback, Looper.getMainLooper())
                         }
@@ -1324,7 +1329,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val targetCamBearing = if (isNorthUp) 0.0 else bearing
                     val bErr = (targetCamBearing - smoothCamBearing + 540.0) % 360.0 - 180.0
                     smoothCamBearing = if (kotlin.math.abs(bErr) < 0.05) targetCamBearing
-                    else (smoothCamBearing + bErr.coerceIn(-2.2, 2.2) * 0.35 + 360.0) % 360.0
+                    else (smoothCamBearing + bErr.coerceIn(-4.0, 4.0) * 0.58 + 360.0) % 360.0
 
                     val mvH = (mapViewRef?.height ?: 0).toFloat()
                     if (mvH > 0f && kotlin.math.abs(bErr) < 4.0) {
@@ -1407,7 +1412,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val isMoving = speedKmh >= 3 || hasPosDelta || hasRotDelta
                     if (isMoving) {
                         if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
-                            val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
+                            val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
                             mapZoomLevel += (targetZ - mapZoomLevel) * (1.0 - kotlin.math.exp(-2.5 * dtSec))
                         }
                         syncCarAndCamera(carLat, carLon, carBearing, isFollowGps)
@@ -1478,7 +1484,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val curLon = p1Lon + (p2Lon - p1Lon) * frac
                     var lookIdx = (idx + 1).coerceAtMost(currentPts.lastIndex)
                     while (lookIdx < currentPts.lastIndex &&
-                        RoutingClient.haversineMeters(curLat, curLon, currentPts[lookIdx].first, currentPts[lookIdx].second) < 28.0
+                        RoutingClient.haversineMeters(curLat, curLon, currentPts[lookIdx].first, currentPts[lookIdx].second) < 14.0
                     ) {
                         lookIdx++
                     }
@@ -1502,11 +1508,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
 
                     if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
+                        val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
                         mapZoomLevel += (targetZ - mapZoomLevel) * 0.04
                     }
                     syncCarAndCamera(curLat, curLon, carBearing, isFollowGps)
                     delay(16L)
+                }
+            }
+
+            LaunchedEffect(isFollowGps, isNorthUp, isRouteOverview, mapRef) {
+                val useComposeCar = isFollowGps && !isNorthUp && !isRouteOverview
+                mapRef?.getStyle { st ->
+                    lastLockPerp = useComposeCar
+                    val vis = if (useComposeCar) Property.NONE else Property.VISIBLE
+                    st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(PropertyFactory.visibility(vis))
+                    st.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(PropertyFactory.visibility(vis))
                 }
             }
 
@@ -1712,25 +1729,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconIgnorePlacement(true),
                     PropertyFactory.iconSize(0.85f)
                 ))
-                lastLockPerp = null
+                val initComposeCar = isFollowGps && !isNorthUp && !isRouteOverview
+                val initVis = if (initComposeCar) Property.NONE else Property.VISIBLE
+                lastLockPerp = initComposeCar
                 lastCarGeoLat = 0.0
                 lastCarGeoLon = 0.0
                 style.addImage("car-icon-img", buildVehicleBitmap(settings.vehicleIconStyle, settings.vehicleColor))
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
+                    PropertyFactory.visibility(initVis),
                     PropertyFactory.circleRadius(22f),
                     PropertyFactory.circleColor("#38BDF8"),
                     PropertyFactory.circleOpacity(0.20f),
                     PropertyFactory.circleTranslate(arrayOf(0f, -22f))
                 ))
                 style.addLayer(SymbolLayer("car-layer", "car-source").withProperties(
+                    PropertyFactory.visibility(initVis),
                     PropertyFactory.iconImage("car-icon-img"),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),
-                    PropertyFactory.iconAnchor("bottom"),
-                    PropertyFactory.iconRotationAlignment(if (isFollowGps && !isNorthUp) "viewport" else "map"),
+                    PropertyFactory.iconAnchor("center"),
+                    PropertyFactory.iconRotationAlignment("map"),
                     PropertyFactory.iconPitchAlignment("viewport"),
-                    PropertyFactory.iconRotate(if (isFollowGps && !isNorthUp) 0f else carBearing.toFloat()),
+                    PropertyFactory.iconRotate(carBearing.toFloat()),
                     PropertyFactory.iconSize(settings.vehicleIconScale)
                 ))
             }
@@ -2023,7 +2044,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         isFollowGps = true
                         isNorthUp = false
                         manualZoomUntilMs = 0L
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
+                        val curveDeg = activeRoute?.let { RoutingClient.upcomingCurveDegrees(it.coordinates, carLat, carLon) } ?: 0.0
+                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble(), curveDeg)
                         mapZoomLevel = targetZ
                         lookAheadMeters = (220.0 * Math.pow(2.0, 17.2 - targetZ)).coerceIn(40.0, 2500.0)
                         @SuppressLint("MissingPermission")

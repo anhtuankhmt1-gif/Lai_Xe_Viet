@@ -789,21 +789,8 @@ private fun CockpitTopHud(
             }
         }
 
-        val effectiveLanes = if (state.currentLanes.isNotEmpty()) {
+        val effectiveLanes = if (state.isNavigating && state.currentLanes.isNotEmpty()) {
             state.currentLanes
-        } else if (state.isNavigating && activeRoute != null) {
-            val tl = state.turnText.lowercase()
-            val rn = state.currentRoadName.lowercase()
-            val isMultiLane = "cao tốc" in rn || "đại lộ" in rn || "quốc lộ" in rn || "vành đai" in rn
-            when {
-                "quay đầu" in tl -> listOf(LaneInfo(listOf("uturn"), true), LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false))
-                "ngoặt trái" in tl || "rẽ trái" in tl -> listOf(LaneInfo(listOf("left"), true), LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false))
-                "chếch" in tl && "trái" in tl -> listOf(LaneInfo(listOf("slight left"), true), LaneInfo(listOf("straight"), false))
-                "ngoặt phải" in tl || "rẽ phải" in tl -> listOf(LaneInfo(listOf("straight"), false), LaneInfo(listOf("straight"), false), LaneInfo(listOf("right"), true))
-                "chếch" in tl && "phải" in tl -> listOf(LaneInfo(listOf("straight"), false), LaneInfo(listOf("slight right"), true))
-                isMultiLane -> listOf(LaneInfo(listOf("straight"), true), LaneInfo(listOf("straight"), true), LaneInfo(listOf("straight", "right"), false))
-                else -> listOf(LaneInfo(listOf("straight"), true), LaneInfo(listOf("straight", "right"), false))
-            }
         } else emptyList()
         if (effectiveLanes.isNotEmpty()) {
             Row(

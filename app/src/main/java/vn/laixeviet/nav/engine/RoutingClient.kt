@@ -94,11 +94,50 @@ object RoutingClient {
         return if (bestDist <= maxSnapMeters) bestLat to bestLon else lat to lon
     }
 
-    fun smartZoomForSpeed(speedKmh: Int, baseZoom: Double = 16.0): Double = when {
-        speedKmh <= 25 -> baseZoom
-        speedKmh <= 55 -> (baseZoom - 0.4).coerceAtLeast(13.5)
-        speedKmh <= 85 -> (baseZoom - 0.9).coerceAtLeast(13.0)
-        else -> (baseZoom - 1.4).coerceAtLeast(12.5)
+    fun upcomingCurveDegrees(
+        coords: List<Pair<Double, Double>>,
+        lat: Double,
+        lon: Double,
+        lookAheadMeters: Double = 85.0
+    ): Double {
+        if (coords.size < 3) return 0.0
+        var nearestIdx = 0
+        var bestD = Double.MAX_VALUE
+        for (i in coords.indices) {
+            val d = haversineMeters(lat, lon, coords[i].first, coords[i].second)
+            if (d < bestD) {
+                bestD = d
+                nearestIdx = i
+            }
+        }
+        if (nearestIdx >= coords.lastIndex - 1) return 0.0
+        val baseBrg = bearingBetween(
+            coords[nearestIdx].first, coords[nearestIdx].second,
+            coords[nearestIdx + 1].first, coords[nearestIdx + 1].second
+        )
+        var maxTurn = 0.0
+        var accDist = 0.0
+        for (i in nearestIdx until coords.lastIndex) {
+            accDist += haversineMeters(coords[i].first, coords[i].second, coords[i + 1].first, coords[i + 1].second)
+            val segBrg = bearingBetween(coords[i].first, coords[i].second, coords[i + 1].first, coords[i + 1].second)
+            val diff = kotlin.math.abs((segBrg - baseBrg + 540.0) % 360.0 - 180.0)
+            if (diff > maxTurn) maxTurn = diff
+            if (accDist >= lookAheadMeters) break
+        }
+        return maxTurn
+    }
+
+    fun smartZoomForSpeed(speedKmh: Int, baseZoom: Double = 16.0, curveDegrees: Double = 0.0): Double {
+        val speedZoom = when {
+            speedKmh <= 25 -> baseZoom
+            speedKmh <= 55 -> (baseZoom - 0.4).coerceAtLeast(13.5)
+            speedKmh <= 85 -> (baseZoom - 0.9).coerceAtLeast(13.0)
+            else -> (baseZoom - 1.4).coerceAtLeast(12.5)
+        }
+        val curveBoost = if (curveDegrees >= 15.0) {
+            ((curveDegrees - 15.0) / 45.0).coerceIn(0.0, 1.0) * 1.35
+        } else 0.0
+        return (speedZoom + curveBoost).coerceAtMost(18.2)
     }
 
     fun smartTiltForSpeed(speedKmh: Int): Double = when {
@@ -288,8 +327,8 @@ object RoutingClient {
                     val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "LaiXeVietNav/2.18 (Android)")
-                        connectTimeout = 2500
-                        readTimeout = 3000
+                        connectTimeout = 2000
+                        readTimeout = 2500
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
@@ -324,8 +363,8 @@ object RoutingClient {
                     val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "LaiXeVietNav/1.3 (contact@laixeviet.vn)")
-                        connectTimeout = 2500
-                        readTimeout = 3000
+                        connectTimeout = 2000
+                        readTimeout = 2500
                     }
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val arr = JSONArray(body)
@@ -346,18 +385,32 @@ object RoutingClient {
             photonJob.await() + nomJob.await()
         }
 
+        fun stripAdminPrefix(s: String): String {
+            var out = s.trim()
+            val prefs = listOf("tp. ", "tp ", "thanh pho ", "tinh ", "quan ", "huyen ", "phuong ", "xa ", "thi xa ", "thi tran ", "thu do ")
+            for (pr in prefs) {
+                if (out.startsWith(pr)) {
+                    out = out.substring(pr.length).trim()
+                }
+            }
+            return out
+        }
+        val qCore = stripAdminPrefix(qNorm)
+        val localSet = localMatches.map { it.name }.toSet()
         val ranked = (localMatches + onlineResults)
             .distinctBy { "${stripAccents(it.name)}_${(it.lat * 100).toInt()}_${(it.lon * 100).toInt()}" }
             .sortedBy { place ->
                 val pNorm = stripAccents(place.name)
+                val pCore = stripAdminPrefix(pNorm).substringBefore(" (").trim()
                 val matchBonus = when {
-                    pNorm == qNorm -> -500.0
-                    pNorm.startsWith(qNorm) -> -200.0
-                    pNorm.contains(qNorm) -> -80.0
+                    pCore == qCore || pNorm == qNorm -> -1000.0
+                    pCore.startsWith(qCore) || pNorm.startsWith(qNorm) -> -450.0
+                    pCore.contains(qCore) || pNorm.contains(qNorm) -> -150.0
                     else -> 0.0
                 }
+                val catalogBonus = if (place.name in localSet) -200.0 else 0.0
                 val distKm = haversineMeters(nearLat, nearLon, place.lat, place.lon) / 1000.0
-                matchBonus + distKm * 0.25
+                matchBonus + catalogBonus + (distKm.coerceAtMost(800.0) * 0.05)
             }
             .take(12)
         if (ranked.isNotEmpty()) {
@@ -536,8 +589,8 @@ object RoutingClient {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "LaiXeVietNav/1.5")
-                connectTimeout = 2800
-                readTimeout = 4200
+                connectTimeout = 2200
+                readTimeout = 3200
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -577,26 +630,21 @@ object RoutingClient {
         for (ep in endpoints) {
             val res = queryOsrmUrl(ep, destName, toLat, toLon).toMutableList()
             if (res.isNotEmpty()) {
-                if (res.size < 3) {
+                if (res.size < 2) {
                     val baseDist = res[0].totalDistanceMeters.toDouble().coerceAtLeast(1000.0)
                     val baseDur = res[0].totalDurationSec.toDouble().coerceAtLeast(60.0)
                     val smartAltUrls = buildList {
-                        if (!avoidMotorways) {
-                            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&exclude=motorway")
-                        }
                         if (!avoidTolls) {
                             add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed&exclude=toll")
                         }
                         val baseCoords = res[0].coordinates
                         val mid = baseCoords.getOrNull(baseCoords.size / 2) ?: ((fromLat + toLat) / 2.0 to (fromLon + toLon) / 2.0)
-                        val offsetMeters = (baseDist * 0.035).coerceIn(600.0, 4500.0)
+                        val offsetMeters = (baseDist * 0.035).coerceIn(600.0, 4000.0)
                         val brg = bearingBetween(fromLat, fromLon, toLat, toLon)
-                        listOf(brg - 90.0, brg + 90.0).forEach { sideBrg ->
-                            val rad = Math.toRadians(sideBrg)
-                            val vLat = mid.first + (offsetMeters * cos(rad)) / 111320.0
-                            val vLon = mid.second + (offsetMeters * sin(rad)) / (111320.0 * cos(Math.toRadians(mid.first)).coerceAtLeast(0.2))
-                            add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$vLon,$vLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed")
-                        }
+                        val rad = Math.toRadians(brg + 90.0)
+                        val vLat = mid.first + (offsetMeters * cos(rad)) / 111320.0
+                        val vLon = mid.second + (offsetMeters * sin(rad)) / (111320.0 * cos(Math.toRadians(mid.first)).coerceAtLeast(0.2))
+                        add("https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$vLon,$vLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed")
                     }
                     val altRoutes = coroutineScope {
                         smartAltUrls.map { u ->
