@@ -440,6 +440,90 @@ object RoutingClient {
         }.getOrDefault(emptyList())
     }
 
+    private suspend fun queryOnlineOnce(rawTerm: String, nearLat: Double, nearLon: Double): List<SearchPlace> = coroutineScope {
+        val enc = URLEncoder.encode(rawTerm, "UTF-8")
+        val photonJob = async {
+            val list = mutableListOf<SearchPlace>()
+            for (useBbox in listOf(true, false)) {
+                if (list.isNotEmpty()) break
+                runCatching {
+                    val bboxPart = if (useBbox) "&bbox=102.14,8.18,114.50,23.39" else ""
+                    val photonUrl = URL("https://photon.komoot.io/api/?q=$enc&lat=$nearLat&lon=$nearLon$bboxPart&limit=12")
+                    val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "LaiXeVietNav/2.25 (Android)")
+                        setRequestProperty("Accept", "application/json")
+                        connectTimeout = 3500
+                        readTimeout = 4500
+                    }
+                    if (conn.responseCode !in 200..299) return@runCatching
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
+                    for (i in 0 until features.length()) {
+                        val feat = features.getJSONObject(i)
+                        val props = feat.getJSONObject("properties")
+                        val countryCode = props.optString("countrycode", "")
+                        if (countryCode.isNotBlank() && !countryCode.equals("VN", ignoreCase = true)) continue
+                        val coords = feat.getJSONObject("geometry").getJSONArray("coordinates")
+                        val lon = coords.getDouble(0)
+                        val lat = coords.getDouble(1)
+                        val house = props.optString("housenumber", "").trim()
+                        val street = props.optString("street", "").trim()
+                        val rawName = props.optString("name", "").trim()
+                        val title = when {
+                            rawName.isNotBlank() -> rawName
+                            house.isNotBlank() && street.isNotBlank() -> "$house $street"
+                            street.isNotBlank() -> street
+                            else -> "Địa điểm"
+                        }
+                        val distKm = haversineMeters(nearLat, nearLon, lat, lon) / 1000.0
+                        val sub = listOfNotNull(
+                            street.takeIf { it.isNotBlank() && it != title },
+                            props.optString("district", "").takeIf { it.isNotBlank() },
+                            props.optString("city", "").takeIf { it.isNotBlank() },
+                            props.optString("state", "").takeIf { it.isNotBlank() },
+                            String.format("Cách %.1f km", distKm)
+                        ).distinct().joinToString(" · ")
+                        list.add(SearchPlace(name = title, lat = lat, lon = lon, subtitle = sub))
+                    }
+                }
+            }
+            list
+        }
+
+        val nomJob = async {
+            val list = mutableListOf<SearchPlace>()
+            runCatching {
+                val nomUrl = URL(
+                    "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&addressdetails=1&dedupe=1&limit=15&q=$enc"
+                )
+                val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "LaiXeVietNav/2.25 (contact@laixeviet.vn)")
+                    setRequestProperty("Accept", "application/json")
+                    connectTimeout = 3500
+                    readTimeout = 4500
+                }
+                if (conn.responseCode !in 200..299) return@runCatching
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(body)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val parts = obj.optString("display_name").split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    val title = parts.firstOrNull() ?: "Địa điểm"
+                    val pLat = obj.getString("lat").toDouble()
+                    val pLon = obj.getString("lon").toDouble()
+                    val distKm = haversineMeters(nearLat, nearLon, pLat, pLon) / 1000.0
+                    val sub = (parts.drop(1).take(2) + String.format("Cách %.1f km", distKm)).joinToString(" · ")
+                    list.add(SearchPlace(title, pLat, pLon, sub))
+                }
+            }
+            list
+        }
+
+        photonJob.await() + nomJob.await()
+    }
+
     suspend fun searchVietnamPlaces(
         query: String,
         nearLat: Double = 16.0544,
@@ -474,91 +558,8 @@ object RoutingClient {
                 return@withContext merged
             }
         }
-        suspend fun queryOnlineOnce(rawTerm: String): List<SearchPlace> = coroutineScope {
-            val enc = URLEncoder.encode(rawTerm, "UTF-8")
-            val photonJob = async {
-                val list = mutableListOf<SearchPlace>()
-                for (useBbox in listOf(true, false)) {
-                    if (list.isNotEmpty()) break
-                    runCatching {
-                        val bboxPart = if (useBbox) "&bbox=102.14,8.18,114.50,23.39" else ""
-                        val photonUrl = URL("https://photon.komoot.io/api/?q=$enc&lat=$nearLat&lon=$nearLon$bboxPart&limit=12")
-                        val conn = (photonUrl.openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            setRequestProperty("User-Agent", "LaiXeVietNav/2.25 (Android)")
-                            setRequestProperty("Accept", "application/json")
-                            connectTimeout = 3500
-                            readTimeout = 4500
-                        }
-                        if (conn.responseCode !in 200..299) return@runCatching
-                        val body = conn.inputStream.bufferedReader().use { it.readText() }
-                        val features = JSONObject(body).optJSONArray("features") ?: JSONArray()
-                        for (i in 0 until features.length()) {
-                            val feat = features.getJSONObject(i)
-                            val props = feat.getJSONObject("properties")
-                            val countryCode = props.optString("countrycode", "")
-                            if (countryCode.isNotBlank() && !countryCode.equals("VN", ignoreCase = true)) continue
-                            val coords = feat.getJSONObject("geometry").getJSONArray("coordinates")
-                            val lon = coords.getDouble(0)
-                            val lat = coords.getDouble(1)
-                            val house = props.optString("housenumber", "").trim()
-                            val street = props.optString("street", "").trim()
-                            val rawName = props.optString("name", "").trim()
-                            val title = when {
-                                rawName.isNotBlank() -> rawName
-                                house.isNotBlank() && street.isNotBlank() -> "$house $street"
-                                street.isNotBlank() -> street
-                                else -> "Địa điểm"
-                            }
-                            val distKm = haversineMeters(nearLat, nearLon, lat, lon) / 1000.0
-                            val sub = listOfNotNull(
-                                street.takeIf { it.isNotBlank() && it != title },
-                                props.optString("district", "").takeIf { it.isNotBlank() },
-                                props.optString("city", "").takeIf { it.isNotBlank() },
-                                props.optString("state", "").takeIf { it.isNotBlank() },
-                                String.format("Cách %.1f km", distKm)
-                            ).distinct().joinToString(" · ")
-                            list.add(SearchPlace(name = title, lat = lat, lon = lon, subtitle = sub))
-                        }
-                    }
-                }
-                list
-            }
 
-            val nomJob = async {
-                val list = mutableListOf<SearchPlace>()
-                runCatching {
-                    val nomUrl = URL(
-                        "https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&accept-language=vi&addressdetails=1&dedupe=1&limit=15&q=$enc"
-                    )
-                    val conn = (nomUrl.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        setRequestProperty("User-Agent", "LaiXeVietNav/2.25 (contact@laixeviet.vn)")
-                        setRequestProperty("Accept", "application/json")
-                        connectTimeout = 3500
-                        readTimeout = 4500
-                    }
-                    if (conn.responseCode !in 200..299) return@runCatching
-                    val body = conn.inputStream.bufferedReader().use { it.readText() }
-                    val arr = JSONArray(body)
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        val parts = obj.optString("display_name").split(",").map { it.trim() }.filter { it.isNotBlank() }
-                        val title = parts.firstOrNull() ?: "Địa điểm"
-                        val pLat = obj.getString("lat").toDouble()
-                        val pLon = obj.getString("lon").toDouble()
-                        val distKm = haversineMeters(nearLat, nearLon, pLat, pLon) / 1000.0
-                        val sub = (parts.drop(1).take(2) + String.format("Cách %.1f km", distKm)).joinToString(" · ")
-                        list.add(SearchPlace(title, pLat, pLon, sub))
-                    }
-                }
-                list
-            }
-
-            photonJob.await() + nomJob.await()
-        }
-
-        var onlineResults = queryOnlineOnce(q)
+        var onlineResults = queryOnlineOnce(q, nearLat, nearLon)
         if (onlineResults.isEmpty()) {
             val commaParts = q.split(",").map { it.trim() }.filter { it.isNotBlank() }
             val simplified = q
@@ -577,7 +578,7 @@ object RoutingClient {
                 }
             }.distinct()
             for (rq in retryQueries) {
-                onlineResults = queryOnlineOnce(rq)
+                onlineResults = queryOnlineOnce(rq, nearLat, nearLon)
                 if (onlineResults.isNotEmpty()) break
             }
         }

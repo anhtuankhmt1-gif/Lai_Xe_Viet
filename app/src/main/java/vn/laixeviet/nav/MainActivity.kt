@@ -968,17 +968,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             } && communityQueue.none { q -> q.id == inc.id }
                         }
                         if (fresh.isNotEmpty()) {
-                            if (!settings.askBeforeLearningFromOthers) {
-                                fresh.forEach { LearnedSafetyStore.saveExternalPoint(this@MainActivity, it) }
-                                learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
-                                safetyPoints = (safetyPoints + fresh).distinctBy { it.id }
-                                aiReplyBanner = "🌐 Đã tự động cập nhật ${fresh.size} biển báo mới từ máy khác."
-                            } else {
-                                communityQueue.addAll(fresh)
-                                if (pendingCommunityPoint == null) {
-                                    pendingCommunityPoint = communityQueue.firstOrNull()
-                                }
-                            }
+                            fresh.forEach { LearnedSafetyStore.saveExternalPoint(this@MainActivity, it) }
+                            learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                            safetyPoints = (safetyPoints + fresh).distinctBy { it.id }
                         }
                     }
                     delay(60_000L)
@@ -2042,6 +2034,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         recentSearches = recentSearches,
                         isSearching = isSearching,
                         learnedCount = learnedPoints.size,
+                        learnedPoints = learnedPoints,
                         isNorthUp = isNorthUp,
                         isRouteOverview = isRouteOverview,
                         isPaused = isPaused,
@@ -2363,44 +2356,83 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         aiReplyBanner = "✅ Đã lưu toàn bộ cài đặt ứng dụng."
                     },
                         onLearnSafetyPoint = { title, category, speedLimitKmh ->
-                        val learned = LearnedSafetyStore.learnPoint(
-                            this@MainActivity,
-                            title = title,
-                            lat = smoothLat,
-                            lon = smoothLon,
-                            bearing = carBearing,
-                            speedLimitKmh = speedLimitKmh,
-                            category = category
-                        )
-                        learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
-                        safetyPoints = (safetyPoints + learned).distinctBy { it.id }
-                        aiReplyBanner = "🧠 AI đã học & chia sẻ: $title (${speedLimitKmh} km/h)"
-                        speakIfAllowed("AI đã học $title tại vị trí này", false, "ai_learn")
-                        if (settings.autoSyncCommunitySigns) {
-                            scope.launch {
-                                CommunitySafetySync.publishLearnedPoint(this@MainActivity, learned, settings.supabaseUrl, settings.supabaseAnonKey)
+                        if (settings.askBeforeLearningFromOthers) {
+                            pendingCommunityPoint = SafetyPoint(
+                                id = "pending_local_${System.currentTimeMillis()}",
+                                title = title,
+                                lat = smoothLat,
+                                lon = smoothLon,
+                                bearingDeg = carBearing,
+                                speedLimitKmh = speedLimitKmh,
+                                category = category
+                            )
+                        } else {
+                            val learned = LearnedSafetyStore.learnPoint(
+                                this@MainActivity,
+                                title = title,
+                                lat = smoothLat,
+                                lon = smoothLon,
+                                bearing = carBearing,
+                                speedLimitKmh = speedLimitKmh,
+                                category = category
+                            )
+                            learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                            safetyPoints = (safetyPoints + learned).distinctBy { it.id }
+                            aiReplyBanner = "🧠 AI đã học & cập nhật: $title (${speedLimitKmh} km/h)"
+                            speakIfAllowed("AI đã học $title tại vị trí này", false, "ai_learn")
+                            if (settings.autoSyncCommunitySigns) {
+                                scope.launch {
+                                    CommunitySafetySync.publishLearnedPoint(this@MainActivity, learned, settings.supabaseUrl, settings.supabaseAnonKey)
+                                }
                             }
                         }
                     },
                         onAcceptCommunityPoint = {
                         val pt = pendingCommunityPoint
                         if (pt != null) {
-                            LearnedSafetyStore.saveExternalPoint(this@MainActivity, pt)
+                            val learned = LearnedSafetyStore.learnPoint(
+                                this@MainActivity,
+                                title = pt.title,
+                                lat = pt.lat,
+                                lon = pt.lon,
+                                bearing = pt.bearingDeg,
+                                speedLimitKmh = pt.speedLimitKmh,
+                                category = pt.category
+                            )
                             learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
-                            safetyPoints = (safetyPoints + pt).distinctBy { it.id }
-                            communityQueue.removeAll { it.id == pt.id }
-                            pendingCommunityPoint = communityQueue.firstOrNull()
-                            aiReplyBanner = "✅ Đã đồng ý học: ${pt.title}"
+                            safetyPoints = (safetyPoints + learned).distinctBy { it.id }
+                            pendingCommunityPoint = null
+                            aiReplyBanner = "✅ Đã lưu & cập nhật sang máy khác: ${learned.title}"
+                            speakIfAllowed("Đã lưu ${learned.title}", false, "ai_learn")
+                            if (settings.autoSyncCommunitySigns) {
+                                scope.launch {
+                                    CommunitySafetySync.publishLearnedPoint(this@MainActivity, learned, settings.supabaseUrl, settings.supabaseAnonKey)
+                                }
+                            }
                         }
                     },
                         onRejectCommunityPoint = {
-                        val pt = pendingCommunityPoint
-                        if (pt != null) {
-                            CommunitySafetySync.markRejected(this@MainActivity, pt.id)
-                            communityQueue.removeAll { it.id == pt.id }
-                            pendingCommunityPoint = communityQueue.firstOrNull()
-                            aiReplyBanner = "✕ Đã bỏ qua biển báo từ máy khác."
+                        pendingCommunityPoint = null
+                        aiReplyBanner = "✕ Đã bỏ qua biển báo vừa chọn."
+                    },
+                        onUpdateLearnedPoint = { id, newTitle, newCat, newSpd ->
+                        val updated = LearnedSafetyStore.updatePoint(this@MainActivity, id, newTitle, newCat, newSpd)
+                        if (updated != null) {
+                            learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                            safetyPoints = safetyPoints.map { if (it.id == id) updated else it }
+                            aiReplyBanner = "✅ Đã cập nhật biển báo: ${updated.title} (${updated.speedLimitKmh} km/h)"
+                            if (settings.autoSyncCommunitySigns) {
+                                scope.launch {
+                                    CommunitySafetySync.publishLearnedPoint(this@MainActivity, updated, settings.supabaseUrl, settings.supabaseAnonKey)
+                                }
+                            }
                         }
+                    },
+                        onDeleteLearnedPoint = { id ->
+                        LearnedSafetyStore.deletePoint(this@MainActivity, id)
+                        learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                        safetyPoints = safetyPoints.filterNot { it.id == id }
+                        aiReplyBanner = "🗑️ Đã xóa biển báo khỏi danh sách đã học."
                     },
                         onVoteSafetyPoint = { pointId, isStillThere, curConf ->
                         scope.launch {

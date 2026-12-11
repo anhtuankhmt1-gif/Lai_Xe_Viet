@@ -72,6 +72,31 @@ object LearnedSafetyStore {
         saveList(context, existing.take(400))
     }
 
+    fun updatePoint(
+        context: Context,
+        id: String,
+        newTitle: String,
+        newCategory: SafetyCategory,
+        newSpeedLimitKmh: Int
+    ): SafetyPoint? {
+        val existing = loadAll(context).toMutableList()
+        val idx = existing.indexOfFirst { it.id == id }
+        if (idx < 0) return null
+        val updated = existing[idx].copy(
+            title = newTitle.trim().ifBlank { existing[idx].title },
+            category = newCategory,
+            speedLimitKmh = newSpeedLimitKmh
+        )
+        existing[idx] = updated
+        saveList(context, existing)
+        return updated
+    }
+
+    fun deletePoint(context: Context, id: String) {
+        val existing = loadAll(context).filterNot { it.id == id }
+        saveList(context, existing)
+    }
+
     fun clearAll(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()

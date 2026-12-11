@@ -169,11 +169,14 @@ class FloatingSpeedBubbleService : Service() {
             setPadding((10 * d).toInt(), (6 * d).toInt(), (10 * d).toInt(), (6 * d).toInt())
         }
 
-        // Icon app / dẫn đường
-        val iconBadge = TextView(this).apply {
-            text = "🚗"
-            textSize = 18f
-            setPadding(0, 0, (8 * d).toInt(), 0)
+        // Logo ứng dụng Lái Xe Việt
+        val logoSize = (30 * d).toInt()
+        val iconBadge = android.widget.ImageView(this).apply {
+            setImageResource(vn.laixeviet.nav.R.mipmap.ic_launcher_round)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(logoSize, logoSize).apply {
+                marginEnd = (8 * d).toInt()
+            }
         }
 
         // Cột tốc độ hiện tại + cảnh báo nhỏ

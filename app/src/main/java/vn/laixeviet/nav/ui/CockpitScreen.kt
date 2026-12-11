@@ -136,6 +136,7 @@ data class CockpitUiState(
     val recentSearches: List<SearchPlace>,
     val isSearching: Boolean,
     val learnedCount: Int = 0,
+    val learnedPoints: List<SafetyPoint> = emptyList(),
     val isNorthUp: Boolean = false,
     val isRouteOverview: Boolean = false,
     val isPaused: Boolean = false,
@@ -187,6 +188,8 @@ class CockpitCallbacks(
     val onSaveSettings: () -> Unit,
     val onLearnSafetyPoint: (String, SafetyCategory, Int) -> Unit,
     val onClearLearnedPoints: () -> Unit,
+    val onUpdateLearnedPoint: (String, String, SafetyCategory, Int) -> Unit = { _, _, _, _ -> },
+    val onDeleteLearnedPoint: (String) -> Unit = {},
     val onBottomBarHeightPx: (Int) -> Unit = {},
     val onBottomBarTopY: (Float) -> Unit = {},
     val onToggleRouteOverview: () -> Unit = {},
@@ -377,7 +380,7 @@ fun CockpitOverlay(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "🧠 Máy khác chia sẻ biển báo AI mới",
+                        "🧠 Xác nhận AI học biển báo trên máy này",
                         color = Color(0xFFA5B4FC),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -401,7 +404,7 @@ fun CockpitOverlay(
                                 .clickable { cb.onAcceptCommunityPoint() }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
-                        ) { Text("✓ Đồng ý học", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("✓ Lưu & chia sẻ", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -409,7 +412,7 @@ fun CockpitOverlay(
                                 .clickable { cb.onRejectCommunityPoint() }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
-                        ) { Text("✕ Không đồng ý", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("✕ Bỏ qua", color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -2429,7 +2432,7 @@ private fun SettingsModalSheet(
                     SettingsSwitchRow("🌐 Tự động đồng bộ AI sang máy khác", settings.autoSyncCommunitySigns) {
                         cb.onUpdateSettings(settings.copy(autoSyncCommunitySigns = !settings.autoSyncCommunitySigns))
                     }
-                    SettingsSwitchRow("✅ Hỏi Đồng ý / Không đồng ý khi học từ máy khác", settings.askBeforeLearningFromOthers) {
+                    SettingsSwitchRow("✅ Hỏi xác nhận trên máy trước khi AI lưu & chia sẻ biển mới", settings.askBeforeLearningFromOthers) {
                         cb.onUpdateSettings(settings.copy(askBeforeLearningFromOthers = !settings.askBeforeLearningFromOthers))
                     }
                     Column(
@@ -2514,6 +2517,186 @@ private fun SettingsModalSheet(
                                     .clickable { cb.onSelectVoiceProfile(vp) }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) { Text(vp.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF4F46E5), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        var editingPointId by remember { mutableStateOf<String?>(null) }
+                        var editTitle by remember { mutableStateOf("") }
+                        var editSpeed by remember { mutableStateOf(50) }
+                        var editCategory by remember { mutableStateOf(SafetyCategory.BIEN_BAO) }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "🧠 Danh sách biển báo AI đã học (${state.learnedPoints.size})",
+                                color = Color(0xFFA5B4FC),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (state.learnedPoints.isNotEmpty()) {
+                                Text(
+                                    "Xóa hết",
+                                    color = Color(0xFFFCA5A5),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { cb.onClearLearnedPoints() }.padding(4.dp)
+                                )
+                            }
+                        }
+                        if (state.learnedPoints.isEmpty()) {
+                            Text(
+                                "Chưa có biển báo nào được học. Nhấn nút cảnh báo (!) khi gặp biển mới để AI học.",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                        } else {
+                            state.learnedPoints.take(30).forEach { pt ->
+                                if (editingPointId == pt.id) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF0F172A), RoundedCornerShape(10.dp))
+                                            .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(10.dp))
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = editTitle,
+                                            onValueChange = { editTitle = it },
+                                            label = { Text("Tên biển báo / cảnh báo", fontSize = 11.sp) },
+                                            singleLine = true,
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedTextColor = Color.White,
+                                                unfocusedTextColor = Color.White,
+                                                focusedBorderColor = Color(0xFF38BDF8),
+                                                unfocusedBorderColor = Color(0xFF475569)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            listOf(30, 40, 50, 60, 70, 80, 90, 100, 120).forEach { spd ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(if (editSpeed == spd) Color(0xFF0284C7) else Color(0xFF1E293B), RoundedCornerShape(6.dp))
+                                                        .clickable { editSpeed = spd }
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text("$spd", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            listOf(
+                                                SafetyCategory.BIEN_BAO to "Biển báo",
+                                                SafetyCategory.CAMERA_PHAT_NGUOI to "Cam phạt nguội",
+                                                SafetyCategory.CAMERA_TOC_DO to "Cam tốc độ",
+                                                SafetyCategory.CAMERA_DEN_DO to "Cam đèn đỏ"
+                                            ).forEach { (cat, lbl) ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .background(if (editCategory == cat) Color(0xFF4F46E5) else Color(0xFF1E293B), RoundedCornerShape(6.dp))
+                                                        .clickable { editCategory = cat }
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text(lbl, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .background(Color(0xFF059669), RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        cb.onUpdateLearnedPoint(pt.id, editTitle, editCategory, editSpeed)
+                                                        editingPointId = null
+                                                    }
+                                                    .padding(vertical = 7.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) { Text("✓ Lưu cập nhật", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .background(Color(0xFF334155), RoundedCornerShape(8.dp))
+                                                    .clickable { editingPointId = null }
+                                                    .padding(vertical = 7.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) { Text("Hủy", color = Color.White, fontSize = 11.sp) }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                pt.title,
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${if (pt.speedLimitKmh > 0) "${pt.speedLimitKmh} km/h · " else ""}${String.format("%.4f, %.4f", pt.lat, pt.lon)}",
+                                                color = Color(0xFF94A3B8),
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                "Sửa",
+                                                color = Color(0xFF38BDF8),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .background(Color(0xFF1E293B), RoundedCornerShape(6.dp))
+                                                    .clickable {
+                                                        editingPointId = pt.id
+                                                        editTitle = pt.title
+                                                        editSpeed = if (pt.speedLimitKmh in 20..120) pt.speedLimitKmh else 50
+                                                        editCategory = pt.category
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                            Text(
+                                                "Xóa",
+                                                color = Color(0xFFFCA5A5),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .background(Color(0xFF1E293B), RoundedCornerShape(6.dp))
+                                                    .clickable { cb.onDeleteLearnedPoint(pt.id) }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
