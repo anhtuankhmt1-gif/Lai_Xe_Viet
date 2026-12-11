@@ -419,19 +419,29 @@ object RoutingClient {
     private fun rankAndLabelRoutes(
         routes: List<NavRoute>,
         avoidTolls: Boolean,
-        avoidMotorways: Boolean
+        avoidMotorways: Boolean,
+        isMotorbike: Boolean = false,
+        isHeavyTruck: Boolean = false
     ): List<NavRoute> {
         if (routes.isEmpty()) return routes
+        val deduped = mutableListOf<NavRoute>()
+        for (r in routes) {
+            val isDup = deduped.any { ex ->
+                kotlin.math.abs(ex.totalDistanceMeters - r.totalDistanceMeters) < 200 &&
+                    kotlin.math.abs(ex.totalDurationSec - r.totalDurationSec) < 25
+            }
+            if (!isDup) deduped.add(r)
+        }
         val cal = java.util.Calendar.getInstance()
         val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
         val min = cal.get(java.util.Calendar.MINUTE)
         val totalMin = hour * 60 + min
         val isPeak = totalMin in (7 * 60)..(9 * 60) || totalMin in (16 * 60 + 30)..(19 * 60)
 
-        val scored = routes.map { r ->
+        val scored = deduped.map { r ->
             val summaryLow = r.summaryRoads.lowercase()
             val hasHighway = "cao tốc" in summaryLow || "ct." in summaryLow || "đct" in summaryLow
-            val hasNational = "quốc lộ" in summaryLow || "ql" in summaryLow || "đại lộ" in summaryLow
+            val hasNational = "quốc lộ" in summaryLow || "ql" in summaryLow || "đại lộ" in summaryLow || "vành đai" in summaryLow
             val tollHits = nationwideTolls.count { toll ->
                 minDistanceToRouteSegmentsMeters(toll.lat, toll.lon, r.coordinates) <= 120.0
             }
@@ -439,27 +449,41 @@ object RoutingClient {
                 pt.category != SafetyCategory.BIEN_BAO &&
                     minDistanceToRouteSegmentsMeters(pt.lat, pt.lon, r.coordinates) <= 90.0
             }
-            val turnPenalty = r.steps.size * (if (isPeak) 18.0 else 10.0)
-            val tollPenalty = if (avoidTolls) tollHits * 900.0 else tollHits * 60.0
+            val avgSpeedKmh = if (r.totalDurationSec > 0) (r.totalDistanceMeters / 1000.0) / (r.totalDurationSec / 3600.0) else 35.0
+            val turnWeight = when {
+                isHeavyTruck -> if (isPeak) 28.0 else 18.0
+                isPeak -> 18.0
+                else -> 10.0
+            }
+            val turnPenalty = r.steps.size * turnWeight
+            val tollPenalty = if (avoidTolls) tollHits * 900.0 else tollHits * 50.0
             val highwayBonus = when {
-                avoidMotorways && hasHighway -> 1200.0
+                isMotorbike && hasHighway -> 1800.0
+                avoidMotorways && hasHighway -> 1400.0
+                isHeavyTruck && hasHighway -> -240.0
+                isHeavyTruck && hasNational -> -140.0
                 hasHighway -> -120.0
-                hasNational -> -60.0
+                hasNational -> -70.0
                 else -> 0.0
             }
-            val score = r.totalDurationSec + turnPenalty + tollPenalty + highwayBonus
+            val flowBonus = -(avgSpeedKmh.coerceIn(15.0, 90.0) - 35.0) * 2.5
+            val score = r.totalDurationSec + turnPenalty + tollPenalty + highwayBonus + flowBonus
             Triple(r, score, Triple(tollHits, camHits, hasHighway || hasNational))
         }.sortedBy { it.second }
 
+        val minDist = scored.minOf { it.first.totalDistanceMeters }
         return scored.mapIndexed { idx, (route, _, meta) ->
             val (tolls, cams, isMajorRoad) = meta
             val smartLabel = when {
+                idx == 0 && isMotorbike -> "🏍️ Tối ưu xe máy (Tránh cao tốc)"
+                idx == 0 && isHeavyTruck && isMajorRoad -> "🚛 Tối ưu xe tải (Đường lớn · Ít rẽ)"
                 idx == 0 && isMajorRoad && tolls == 0 -> "⚡ Tối ưu thực tế (Đường lớn · Không phí)"
-                idx == 0 && isPeak -> "⚡ Nhanh nhất (Tránh giao cắt giờ cao điểm)"
-                idx == 0 -> "⚡ Tuyến thông minh nhất (${route.steps.size} điểm rẽ)"
+                idx == 0 && isPeak -> "⚡ Nhanh & Thông minh nhất"
+                idx == 0 -> "⚡ Tuyến thông minh nhất (${route.steps.size} ngã rẽ)"
                 tolls == 0 && scored.first().third.first > 0 -> "🆓 Tránh trạm thu phí BOT"
-                cams <= scored.first().third.second && isMajorRoad -> "🛣️ Tuyến Quốc lộ / Ít điểm rẽ"
-                else -> "🔀 Tuyến thay thế $idx (${route.steps.size} điểm rẽ)"
+                route.totalDistanceMeters == minDist -> "📏 Tuyến ngắn nhất"
+                cams <= scored.first().third.second && isMajorRoad -> "🛣️ Đường lớn · Ít camera/rẽ"
+                else -> "🔀 Tuyến thay thế $idx (${route.steps.size} ngã rẽ)"
             }
             route.copy(routeLabel = smartLabel)
         }
@@ -486,7 +510,9 @@ object RoutingClient {
         toLon: Double,
         destName: String,
         avoidTolls: Boolean = false,
-        avoidMotorways: Boolean = false
+        avoidMotorways: Boolean = false,
+        isMotorbike: Boolean = false,
+        isHeavyTruck: Boolean = false
     ): List<NavRoute> = withContext(Dispatchers.IO) {
         val excludes = buildList {
             if (avoidTolls) add("toll")
@@ -544,7 +570,7 @@ object RoutingClient {
                         }
                     }
                 }
-                return@withContext rankAndLabelRoutes(res, avoidTolls, avoidMotorways)
+                return@withContext rankAndLabelRoutes(res, avoidTolls, avoidMotorways, isMotorbike, isHeavyTruck)
             }
         }
 

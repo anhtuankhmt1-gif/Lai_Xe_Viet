@@ -53,6 +53,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -273,12 +274,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var downloadProgress by remember { mutableFloatStateOf(0f) }
             var isHudMode by remember { mutableStateOf(false) }
             var isNavigating by remember { mutableStateOf(false) }
+            var isPaused by remember { mutableStateOf(false) }
+            var wasSimulatingBeforePause by remember { mutableStateOf(false) }
             var isSimulating by remember { mutableStateOf(false) }
             var simSpeedKmh by remember { mutableIntStateOf(58) }
             var simIndex by remember { mutableIntStateOf(0) }
             var isFollowGps by remember { mutableStateOf(true) }
             var isNorthUp by remember { mutableStateOf(false) }
             var isRouteOverview by remember { mutableStateOf(false) }
+            var isRouteDetailsOpen by remember { mutableStateOf(false) }
             var hasLocationPerm by remember {
                 mutableStateOf(
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -545,7 +549,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             } else {
                                 val fetched = RoutingClient.fetchRoadRoutes(
                                     carLat, carLon, top.lat, top.lon, top.name,
-                                    avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
+                                    avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways, isMotorbike = (settings.vehicleIconStyle == VehicleIconStyle.MOTORBIKE), isHeavyTruck = (settings.vehicleType == VehicleType.TRUCK_HEAVY)
                                 )
                                 if (fetched.isNotEmpty()) {
                                     routes = fetched
@@ -999,7 +1003,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     scope.launch {
                                         val updated = RoutingClient.fetchRoadRoutes(
                                             carLat, carLon, route.destLat, route.destLon, route.destinationName,
-                                            avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
+                                            avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways, isMotorbike = (settings.vehicleIconStyle == VehicleIconStyle.MOTORBIKE), isHeavyTruck = (settings.vehicleType == VehicleType.TRUCK_HEAVY)
                                         )
                                         if (updated.isNotEmpty()) {
                                             routes = updated
@@ -1081,6 +1085,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            LaunchedEffect(bottomBarTopYPx, isRouteDetailsOpen) {
+                if (bottomBarTopYPx > 120f && isFollowGps && !isRouteOverview) {
+                    syncCarAndCamera(carLat, carLon, carBearing, true)
+                }
+            }
+
             LaunchedEffect(isSimulating) {
                 if (isSimulating) return@LaunchedEffect
                 while (!isSimulating) {
@@ -1109,7 +1119,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     aiReplyBanner = "⏳ Đang tạo tuyến giả lập..."
                     val fetched = RoutingClient.fetchRoadRoutes(
                         carLat, carLon, 11.9980, 109.2150, "Cam Ranh (Giả lập)",
-                        avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
+                        avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways, isMotorbike = (settings.vehicleIconStyle == VehicleIconStyle.MOTORBIKE), isHeavyTruck = (settings.vehicleType == VehicleType.TRUCK_HEAVY)
                     )
                     if (fetched.isNotEmpty()) {
                         routes = fetched
@@ -1212,8 +1222,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_GIAO_THONG }.map { it.lat to it.lon })
                     )
 
-                    val altSegs = routes.mapIndexedNotNull { idx, r -> if (idx != selectedRouteIndex) r.coordinates else null }
-                    style.getSourceAs<GeoJsonSource>("alt-route-source")?.setGeoJson(buildMultiLineLatLon(altSegs))
+                    val altColors = listOf("#94A3B8", "#A855F7", "#F59E0B")
+                    val altFeatures = routes.mapIndexedNotNull { idx, r ->
+                        if (idx == selectedRouteIndex || r.coordinates.size < 2) null
+                        else {
+                            val col = altColors[idx % altColors.size]
+                            val coords = r.coordinates.joinToString(",") { (la, lo) -> "[$lo,$la]" }
+                            """{"type":"Feature","properties":{"color":"$col","routeIndex":$idx},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
+                        }
+                    }
+                    val altFc = if (altFeatures.isEmpty()) emptyFeatureCollection() else """{"type":"FeatureCollection","features":[${altFeatures.joinToString(",")}]}"""
+                    style.getSourceAs<GeoJsonSource>("alt-route-source")?.setGeoJson(altFc)
 
                     style.getLayerAs<LineLayer>("route-layer")?.setProperties(
                         PropertyFactory.lineColor("#2563EB")
@@ -1271,7 +1290,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
                 style.addSource(GeoJsonSource("alt-route-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("alt-route-layer", "alt-route-source").withProperties(
-                    PropertyFactory.lineWidth(6f), PropertyFactory.lineColor("#64748B"), PropertyFactory.lineOpacity(0.6f), PropertyFactory.lineCap("round"), PropertyFactory.lineJoin("round")
+                    PropertyFactory.lineWidth(6.5f),
+                    PropertyFactory.lineColor(Expression.coalesce(Expression.get("color"), Expression.literal("#64748B"))),
+                    PropertyFactory.lineOpacity(0.82f),
+                    PropertyFactory.lineCap("round"),
+                    PropertyFactory.lineJoin("round")
                 ))
                 style.addSource(GeoJsonSource("route-source", emptyFeatureCollection()))
                 style.addLayer(LineLayer("route-casing-layer", "route-source").withProperties(
@@ -1436,6 +1459,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     pinnedLocation = point.latitude to point.longitude
                                     true
                                 }
+                                map.addOnMapClickListener { point ->
+                                    if (routes.size > 1) {
+                                        val tapThresholdM = maxOf(55.0, 28.0 * Math.pow(2.0, 16.0 - mapZoomLevel))
+                                        var bestIdx = -1
+                                        var bestDist = Double.MAX_VALUE
+                                        routes.forEachIndexed { idx, r ->
+                                            val d = RoutingClient.minDistanceToRouteSegmentsMeters(point.latitude, point.longitude, r.coordinates)
+                                            if (d < bestDist) {
+                                                bestDist = d
+                                                bestIdx = idx
+                                            }
+                                        }
+                                        if (bestIdx >= 0 && bestDist <= tapThresholdM && bestIdx != selectedRouteIndex) {
+                                            selectedRouteIndex = bestIdx
+                                            simIndex = 0
+                                            currentStepIndex = 1
+                                            val chosen = routes[bestIdx]
+                                            val km = chosen.totalDistanceMeters / 1000.0
+                                            val mins = (chosen.totalDurationSec / 60).coerceAtLeast(1)
+                                            aiReplyBanner = String.format("✓ Đã chọn Tuyến %d (%.1f km · %d phút)", bestIdx + 1, km, mins)
+                                            speakIfAllowed("Đã chọn tuyến ${bestIdx + 1}", isAlert = false, utteranceId = "route_tap")
+                                            return@addOnMapClickListener true
+                                        }
+                                    }
+                                    false
+                                }
                                 map.setStyle(Style.Builder().fromUri(openFreeMap3DStyle)) { style ->
                                     setupMapLayers(style)
                                 }
@@ -1492,7 +1541,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         isSearching = isSearching,
                         learnedCount = learnedPoints.size,
                         isNorthUp = isNorthUp,
-                        isRouteOverview = isRouteOverview
+                        isRouteOverview = isRouteOverview,
+                        isPaused = isPaused
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -1515,7 +1565,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         scope.launch {
                             val fetched = RoutingClient.fetchRoadRoutes(
                                 carLat, carLon, place.lat, place.lon, place.name,
-                                avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
+                                avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways, isMotorbike = (settings.vehicleIconStyle == VehicleIconStyle.MOTORBIKE), isHeavyTruck = (settings.vehicleType == VehicleType.TRUCK_HEAVY)
                             )
                             if (fetched.isNotEmpty()) {
                                 routes = fetched
@@ -1545,12 +1595,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             val mins = (chosen.totalDurationSec / 60).coerceAtLeast(1)
                             aiReplyBanner = String.format("Đã chuyển sang Tuyến %d (%.1f km · %d phút)", idx + 1, km, mins)
                             speakIfAllowed(
-                                String.format("Đã chọn tuyến %d, khoảng cách %.1f ki lô mét, dự kiến %d phút. Bắt đầu dẫn đường.", idx + 1, km, mins),
+                                String.format("Đã chọn tuyến %d, khoảng cách %.1f ki lô mét, dự kiến %d phút.", idx + 1, km, mins),
                                 isAlert = false,
                                 utteranceId = "route_switch"
                             )
                         }
-                        enterNavigationState()
+                        if (isNavigating) {
+                            enterNavigationState()
+                        }
                     },
                         onRouteToPin = {
                         pinnedLocation?.let { pin ->
@@ -1559,7 +1611,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             scope.launch {
                                 val fetched = RoutingClient.fetchRoadRoutes(
                                     smoothLat, smoothLon, pin.first, pin.second, "Điểm đã ghim",
-                                    avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways
+                                    avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways, isMotorbike = (settings.vehicleIconStyle == VehicleIconStyle.MOTORBIKE), isHeavyTruck = (settings.vehicleType == VehicleType.TRUCK_HEAVY)
                                 )
                                 if (fetched.isNotEmpty()) {
                                     routes = fetched
@@ -1590,8 +1642,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
                             }
                         },
-                        onStopNavigationMode = { isNavigating = false; isSimulating = false; speedKmh = 0 },
-                        onEndNavigationMode = { isNavigating = false; routes = emptyList(); isSimulating = false; speedKmh = 0 },
+                        onStopNavigationMode = { isNavigating = false; isPaused = true; wasSimulatingBeforePause = isSimulating; isSimulating = false; speedKmh = 0 },
+                        onEndNavigationMode = { isNavigating = false; isPaused = false; wasSimulatingBeforePause = false; routes = emptyList(); isSimulating = false; speedKmh = 0; isRouteOverview = false },
                         onStartVoiceCommand = { startVoiceRecognition() },
                         onSubmitAiCommand = { cmdText -> handleAiCommandText(cmdText) },
                         onDismissAiBanner = { aiReplyBanner = null },
@@ -1830,7 +1882,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             manualZoomUntilMs = 0L
                             syncCarAndCamera(carLat, carLon, carBearing, true)
                         }
-                    }
+                    },
+                        onPauseNavigationMode = {
+                            isPaused = true
+                            isNavigating = false
+                            wasSimulatingBeforePause = isSimulating
+                            isSimulating = false
+                            speedKmh = 0
+                            aiReplyBanner = "⏸ Đã tạm dừng dẫn đường"
+                        },
+                        onResumeNavigationMode = {
+                            isPaused = false
+                            isNavigating = true
+                            isRouteOverview = false
+                            isFollowGps = true
+                            if (wasSimulatingBeforePause) {
+                                isSimulating = true
+                            }
+                            aiReplyBanner = "▶ Tiếp tục dẫn đường"
+                        },
+                        onRouteDetailsVisibilityChanged = { open ->
+                            isRouteDetailsOpen = open
+                            if (open) {
+                                isFollowGps = true
+                                isRouteOverview = false
+                                syncCarAndCamera(carLat, carLon, carBearing, true)
+                            }
+                        }
                     )
                 )
             }
@@ -2007,117 +2085,42 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun buildVehicleBitmap(style: VehicleIconStyle, vehicleColor: VehicleColor): Bitmap {
-        val size = 180
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cx = size / 2f
-        val bodyCol = android.graphics.Color.parseColor(vehicleColor.hexColor)
-        val darkGlass = android.graphics.Color.parseColor("#0F172A")
-        val lightGlass = android.graphics.Color.parseColor("#1E293B")
-        val outlineCol = if (vehicleColor == VehicleColor.WHITE || vehicleColor == VehicleColor.SILVER)
-            android.graphics.Color.parseColor("#334155") else android.graphics.Color.WHITE
-
-        fun drawWheels(w: Float, topY: Float, botY: Float) {
-            paint.color = android.graphics.Color.parseColor("#111827")
-            canvas.drawRoundRect(RectF(cx - w - 5f, topY, cx - w + 4f, topY + 24f), 4f, 4f, paint)
-            canvas.drawRoundRect(RectF(cx + w - 4f, topY, cx + w + 5f, topY + 24f), 4f, 4f, paint)
-            canvas.drawRoundRect(RectF(cx - w - 5f, botY - 24f, cx - w + 4f, botY), 4f, 4f, paint)
-            canvas.drawRoundRect(RectF(cx + w - 4f, botY - 24f, cx + w + 5f, botY), 4f, 4f, paint)
+        val resId = when (style) {
+            VehicleIconStyle.CAR_BLUE -> R.drawable.xe_con
+            VehicleIconStyle.SUV_WHITE -> R.drawable.xe_suv
+            VehicleIconStyle.PICKUP -> R.drawable.xe_ban_tai
+            VehicleIconStyle.TRUCK_LIGHT -> R.drawable.xe_tai_nhe
+            VehicleIconStyle.TRUCK -> R.drawable.xe_tai
+            VehicleIconStyle.TRUCK_CONT -> R.drawable.xe_cont
+            VehicleIconStyle.MOTORBIKE -> R.drawable.xe_may
         }
-
-        fun drawHeadAndTailLights(w: Float, topY: Float, botY: Float) {
-            paint.color = android.graphics.Color.parseColor("#BAE6FD")
-            canvas.drawRoundRect(RectF(cx - w + 8f, topY + 3f, cx - w + 22f, topY + 10f), 3f, 3f, paint)
-            canvas.drawRoundRect(RectF(cx + w - 22f, topY + 3f, cx + w - 8f, topY + 10f), 3f, 3f, paint)
-            paint.color = android.graphics.Color.parseColor("#EF4444")
-            canvas.drawRoundRect(RectF(cx - w + 8f, botY - 9f, cx + w - 8f, botY - 3f), 3f, 3f, paint)
-        }
-
-        canvas.translate(0f, 14f)
-        when (style) {
-            VehicleIconStyle.MOTORBIKE -> {
-                paint.color = darkGlass
-                canvas.drawRoundRect(RectF(cx - 10f, 16f, cx + 10f, 164f), 10f, 10f, paint)
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - 19f, 42f, cx + 19f, 146f), 14f, 14f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - 15f, 46f, cx + 15f, 142f), 11f, 11f, paint)
-                paint.color = android.graphics.Color.parseColor("#38BDF8")
-                canvas.drawRoundRect(RectF(cx - 11f, 34f, cx + 11f, 54f), 6f, 6f, paint)
-                paint.color = darkGlass
-                canvas.drawRoundRect(RectF(cx - 10f, 84f, cx + 10f, 128f), 6f, 6f, paint)
-                paint.color = android.graphics.Color.parseColor("#EF4444")
-                canvas.drawRect(cx - 8f, 142f, cx + 8f, 148f, paint)
-            }
-            VehicleIconStyle.TRUCK_CONT -> {
-                val w = 38f
-                drawWheels(w, 22f, 158f)
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - w, 12f, cx + w, 54f), 10f, 10f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w + 4f, 16f, cx + w - 4f, 50f), 7f, 7f, paint)
-                paint.color = darkGlass
-                canvas.drawRoundRect(RectF(cx - w + 9f, 22f, cx + w - 9f, 36f), 4f, 4f, paint)
-                // Container trailer at rear
-                paint.color = android.graphics.Color.parseColor("#E2E8F0")
-                canvas.drawRoundRect(RectF(cx - w, 58f, cx + w, 168f), 6f, 6f, paint)
-                paint.color = android.graphics.Color.parseColor("#DC2626")
-                canvas.drawRect(cx - w + 4f, 64f, cx - w + 9f, 162f, paint)
-                canvas.drawRect(cx + w - 9f, 64f, cx + w - 4f, 162f, paint)
-                drawHeadAndTailLights(w, 12f, 168f)
-            }
-            VehicleIconStyle.TRUCK, VehicleIconStyle.TRUCK_LIGHT -> {
-                val w = if (style == VehicleIconStyle.TRUCK) 37f else 33f
-                drawWheels(w, 24f, 152f)
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, 164f), 12f, 12f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, 58f), 8f, 8f, paint)
-                paint.color = darkGlass
-                canvas.drawRoundRect(RectF(cx - w + 9f, 24f, cx + w - 9f, 40f), 4f, 4f, paint)
-                paint.color = android.graphics.Color.parseColor("#E2E8F0")
-                canvas.drawRoundRect(RectF(cx - w + 4f, 62f, cx + w - 4f, 160f), 6f, 6f, paint)
-                paint.color = android.graphics.Color.parseColor("#CBD5E1")
-                for (yLine in listOf(86f, 112f, 138f)) {
-                    canvas.drawRect(cx - w + 8f, yLine, cx + w - 8f, yLine + 2f, paint)
+        val raw = BitmapFactory.decodeResource(resources, resId)
+            ?: return Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
+        val w = raw.width
+        val h = raw.height
+        val pixels = IntArray(w * h)
+        raw.getPixels(pixels, 0, w, 0, 0, w, h)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                if ((pixels[row + x] ushr 24) > 10) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
                 }
-                drawHeadAndTailLights(w, 14f, 164f)
-            }
-            VehicleIconStyle.PICKUP -> {
-                val w = 36f
-                drawWheels(w, 26f, 148f)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w - 7f, 48f, cx + w + 7f, 60f), 4f, 4f, paint)
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, 164f), 16f, 16f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, 160f), 13f, 13f, paint)
-                paint.color = darkGlass
-                canvas.drawRoundRect(RectF(cx - w + 9f, 42f, cx + w - 9f, 94f), 8f, 8f, paint)
-                paint.color = lightGlass
-                canvas.drawRoundRect(RectF(cx - w + 9f, 102f, cx + w - 9f, 148f), 6f, 6f, paint)
-                drawHeadAndTailLights(w, 14f, 164f)
-            }
-            VehicleIconStyle.SUV_WHITE, VehicleIconStyle.CAR_BLUE -> {
-                val w = if (style == VehicleIconStyle.SUV_WHITE) 36f else 33f
-                drawWheels(w, 26f, 148f)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w - 7f, 48f, cx + w + 7f, 60f), 4f, 4f, paint)
-                paint.color = outlineCol
-                canvas.drawRoundRect(RectF(cx - w, 14f, cx + w, 164f), 20f, 20f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w + 4f, 18f, cx + w - 4f, 160f), 17f, 17f, paint)
-                // Top-down panoramic windshield + roof + rear window
-                paint.color = darkGlass
-                val glassBot = if (style == VehicleIconStyle.SUV_WHITE) 136f else 124f
-                canvas.drawRoundRect(RectF(cx - w + 9f, 42f, cx + w - 9f, glassBot), 11f, 11f, paint)
-                paint.color = bodyCol
-                canvas.drawRoundRect(RectF(cx - w + 12f, 68f, cx + w - 12f, 102f), 6f, 6f, paint)
-                drawHeadAndTailLights(w, 14f, 164f)
             }
         }
-        return bmp
+        val cropped = if (maxX >= minX && maxY >= minY) {
+            Bitmap.createBitmap(raw, minX, minY, maxX - minX + 1, maxY - minY + 1)
+        } else raw
+        val targetH = 156
+        val targetW = ((cropped.width.toFloat() / cropped.height.toFloat().coerceAtLeast(1f)) * targetH).toInt().coerceAtLeast(32)
+        return Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
     }
 
     private fun emptyFeatureCollection(): String = """{"type":"FeatureCollection","features":[]}"""
