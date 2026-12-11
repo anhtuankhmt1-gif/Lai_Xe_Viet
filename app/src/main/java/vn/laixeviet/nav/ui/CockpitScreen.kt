@@ -1776,11 +1776,11 @@ private fun AiVoiceBarOverlay(
                 ) {
                     Text("🎙️ Hướng dẫn ra lệnh giọng nói thông minh", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     listOf(
-                        "• "Dẫn đường đến Bitexco" / "Đi Nha Trang"",
-                        "• "Tìm cây xăng gần nhất" / "Tìm trạm sạc EV"",
-                        "• "Phía trước có camera phạt nguội không?"",
-                        "• "Tốc độ tối đa đường này bao nhiêu?"",
-                        "• "Tránh trạm thu phí" / "Tạm dừng dẫn đường""
+                        "• \"Dẫn đường đến Bitexco\" / \"Đi Nha Trang\"",
+                        "• \"Tìm cây xăng gần nhất\" / \"Tìm trạm sạc EV\"",
+                        "• \"Phía trước có camera phạt nguội không?\"",
+                        "• \"Tốc độ tối đa đường này bao nhiêu?\"",
+                        "• \"Tránh trạm thu phí\" / \"Tạm dừng dẫn đường\""
                     ).forEach { tip ->
                         Text(tip, color = Color.White, fontSize = 12.sp)
                     }
@@ -1801,7 +1801,7 @@ private fun AiVoiceBarOverlay(
 
             Row(horizontalArrangement = Arrangement.Center) {
                 Text("Thử nói ", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(""Dẫn đường đến Bitexco"", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("\"Dẫn đường đến Bitexco\"", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
 
             // Thanh điều khiển giọng nói dưới cùng giống hình 4
