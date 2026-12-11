@@ -10,8 +10,12 @@ enum class RerouteSensitivity(val label: String, val thresholdMeters: Double) {
 }
 
 enum class RouteLineColorMode(val label: String, val hexColor: String) {
-    AUTO("Tự động", "#06B6D4"),
-    BLUE("Xanh dương", "#1D4ED8")
+    AUTO("Tự động", "#0EA5E9"),
+    BLUE("Xanh dương", "#2563EB"),
+    CYAN("Xanh ngọc", "#06B6D4"),
+    GREEN("Xanh lá", "#10B981"),
+    PURPLE("Tím", "#7C3AED"),
+    ORANGE("Cam", "#F97316")
 }
 
 enum class VehicleType(val label: String, val speedOffsetKmh: Int) {
@@ -68,6 +72,11 @@ data class AppSettings(
     val vehicleType: VehicleType = VehicleType.CAR,
     val peakHourRestrictions: Boolean = true,
     val speedWarningMargin: Int = 0,
+    val alertCamPhatNguoi: Boolean = true,
+    val alertCamTocDo: Boolean = true,
+    val alertCamDenDo: Boolean = true,
+    val alertCamGiaoThong: Boolean = true,
+    val alertSpeedSigns: Boolean = true,
     // Cài đặt dẫn đường
     val turnAnnounceMeters: Int = 50,
     val rerouteSensitivity: RerouteSensitivity = RerouteSensitivity.MEDIUM,
@@ -88,6 +97,7 @@ data class AppSettings(
     val wakeWordPhrase: String = "Chào Lái Xe",
     // Android Auto & Lớp phụ
     val allowAndroidAuto: Boolean = true,
+    val allowAppleCarPlay: Boolean = true,
     val alertSideRight: Boolean = false,
     val showEvStations: Boolean = true,
     val isConvoyEnabled: Boolean = false
@@ -112,6 +122,11 @@ object SettingsStore {
             vehicleType = enumValueOrDefault(p.getString("vehicleType", null), def.vehicleType),
             peakHourRestrictions = p.getBoolean("peakHourRestrictions", def.peakHourRestrictions),
             speedWarningMargin = p.getInt("speedWarningMargin", def.speedWarningMargin),
+            alertCamPhatNguoi = p.getBoolean("alertCamPhatNguoi", def.alertCamPhatNguoi),
+            alertCamTocDo = p.getBoolean("alertCamTocDo", def.alertCamTocDo),
+            alertCamDenDo = p.getBoolean("alertCamDenDo", def.alertCamDenDo),
+            alertCamGiaoThong = p.getBoolean("alertCamGiaoThong", def.alertCamGiaoThong),
+            alertSpeedSigns = p.getBoolean("alertSpeedSigns", def.alertSpeedSigns),
             turnAnnounceMeters = p.getInt("turnAnnounceMeters", def.turnAnnounceMeters),
             rerouteSensitivity = enumValueOrDefault(p.getString("rerouteSensitivity", null), def.rerouteSensitivity),
             focusNavigationMode = p.getBoolean("focusNavigationMode", def.focusNavigationMode),
@@ -129,6 +144,7 @@ object SettingsStore {
             wakeWordEnabled = p.getBoolean("wakeWordEnabled", def.wakeWordEnabled),
             wakeWordPhrase = p.getString("wakeWordPhrase", def.wakeWordPhrase) ?: def.wakeWordPhrase,
             allowAndroidAuto = p.getBoolean("allowAndroidAuto", def.allowAndroidAuto),
+            allowAppleCarPlay = p.getBoolean("allowAppleCarPlay", def.allowAppleCarPlay),
             alertSideRight = p.getBoolean("alertSideRight", def.alertSideRight),
             showEvStations = p.getBoolean("showEvStations", def.showEvStations),
             isConvoyEnabled = p.getBoolean("isConvoyEnabled", def.isConvoyEnabled)
@@ -151,6 +167,11 @@ object SettingsStore {
             putString("vehicleType", settings.vehicleType.name)
             putBoolean("peakHourRestrictions", settings.peakHourRestrictions)
             putInt("speedWarningMargin", settings.speedWarningMargin)
+            putBoolean("alertCamPhatNguoi", settings.alertCamPhatNguoi)
+            putBoolean("alertCamTocDo", settings.alertCamTocDo)
+            putBoolean("alertCamDenDo", settings.alertCamDenDo)
+            putBoolean("alertCamGiaoThong", settings.alertCamGiaoThong)
+            putBoolean("alertSpeedSigns", settings.alertSpeedSigns)
             putInt("turnAnnounceMeters", settings.turnAnnounceMeters)
             putString("rerouteSensitivity", settings.rerouteSensitivity.name)
             putBoolean("focusNavigationMode", settings.focusNavigationMode)
@@ -168,6 +189,7 @@ object SettingsStore {
             putBoolean("wakeWordEnabled", settings.wakeWordEnabled)
             putString("wakeWordPhrase", settings.wakeWordPhrase)
             putBoolean("allowAndroidAuto", settings.allowAndroidAuto)
+            putBoolean("allowAppleCarPlay", settings.allowAppleCarPlay)
             putBoolean("alertSideRight", settings.alertSideRight)
             putBoolean("showEvStations", settings.showEvStations)
             putBoolean("isConvoyEnabled", settings.isConvoyEnabled)

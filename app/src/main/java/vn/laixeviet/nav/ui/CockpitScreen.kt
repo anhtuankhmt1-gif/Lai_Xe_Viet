@@ -85,7 +85,7 @@ private enum class SettingsTab(val label: String) {
     ALERTS("Cảnh báo"),
     NAV("Dẫn đường"),
     AI_GPS("AI & GPS"),
-    AUTO_OTHER("Auto & Khác"),
+    AUTO_OTHER("Auto Play"),
     UPDATE("Cập nhật")
 }
 
@@ -2144,15 +2144,39 @@ private fun SettingsModalSheet(
         ) {
             when (activeSettingsTab) {
                 SettingsTab.ALERTS -> {
-                    SettingsSwitchRow("🔔 Âm ding khi đến camera", settings.dingOnAlert) {
-                        cb.onUpdateSettings(settings.copy(dingOnAlert = !settings.dingOnAlert))
-                    }
-                    SettingsSwitchRow("📷 Chỉ hiển thị & báo Camera toàn quốc", settings.showCameraLayer) {
+                    Text("Danh sách loại cảnh báo bật / tắt:", color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    SettingsSwitchRow("📷 Bật toàn bộ lớp Camera & Biển báo", settings.showCameraLayer) {
                         cb.onUpdateSettings(settings.copy(showCameraLayer = !settings.showCameraLayer))
+                    }
+                    SettingsSwitchRow("📸 Camera phạt nguội", settings.alertCamPhatNguoi) {
+                        cb.onUpdateSettings(settings.copy(alertCamPhatNguoi = !settings.alertCamPhatNguoi))
+                    }
+                    SettingsSwitchRow("⚡ Camera bắn tốc độ", settings.alertCamTocDo) {
+                        cb.onUpdateSettings(settings.copy(alertCamTocDo = !settings.alertCamTocDo))
+                    }
+                    SettingsSwitchRow("🚦 Camera vượt đèn đỏ", settings.alertCamDenDo) {
+                        cb.onUpdateSettings(settings.copy(alertCamDenDo = !settings.alertCamDenDo))
+                    }
+                    SettingsSwitchRow("📹 Camera giao thông", settings.alertCamGiaoThong) {
+                        cb.onUpdateSettings(settings.copy(alertCamGiaoThong = !settings.alertCamGiaoThong))
+                    }
+                    SettingsSwitchRow("🚸 Biển báo tốc độ & khu dân cư", settings.alertSpeedSigns) {
+                        cb.onUpdateSettings(settings.copy(alertSpeedSigns = !settings.alertSpeedSigns))
                     }
                     SettingsSwitchRow("🚧 Thông báo trạm thu phí & giá vé", settings.showTollAlerts) {
                         cb.onUpdateSettings(settings.copy(showTollAlerts = !settings.showTollAlerts))
                     }
+                    SettingsSwitchRow("⏰ Cảnh báo cấm theo giờ cao điểm", settings.peakHourRestrictions) {
+                        cb.onUpdateSettings(settings.copy(peakHourRestrictions = !settings.peakHourRestrictions))
+                    }
+                    SettingsSwitchRow("🔔 Âm ding khi đến cảnh báo", settings.dingOnAlert) {
+                        cb.onUpdateSettings(settings.copy(dingOnAlert = !settings.dingOnAlert))
+                    }
+                    OptionChipRow(
+                        title = "Vị trí cảnh báo:",
+                        options = listOf(false to "Bên trái", true to "Bên phải"),
+                        selected = settings.alertSideRight
+                    ) { cb.onUpdateSettings(settings.copy(alertSideRight = it)) }
                     OptionChipRow(
                         title = "Ngưỡng báo quá tốc độ:",
                         options = listOf(0 to "+0", 3 to "+3", 5 to "+5"),
@@ -2164,10 +2188,6 @@ private fun SettingsModalSheet(
                         options = VehicleType.entries.map { it to it.label },
                         selected = settings.vehicleType
                     ) { cb.onUpdateSettings(settings.copy(vehicleType = it)) }
-
-                    SettingsSwitchRow("⏰ Cảnh báo cấm theo giờ cao điểm", settings.peakHourRestrictions) {
-                        cb.onUpdateSettings(settings.copy(peakHourRestrictions = !settings.peakHourRestrictions))
-                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2265,26 +2285,14 @@ private fun SettingsModalSheet(
                     SettingsSwitchRow("🤖 Hiển thị bong bóng AI nổi", settings.showFloatingAiBubble) {
                         cb.onUpdateSettings(settings.copy(showFloatingAiBubble = !settings.showFloatingAiBubble))
                     }
-                    SettingsSwitchRow("🚗 Giả lập di chuyển (Kiểm tra)", state.isSimulating, cb.onToggleSimulating)
-                    SettingsSwitchRow("📝 Lưu lịch sử di chuyển", settings.saveTripHistory) {
-                        cb.onUpdateSettings(settings.copy(saveTripHistory = !settings.saveTripHistory))
-                    }
                 }
 
                 SettingsTab.AUTO_OTHER -> {
                     SettingsSwitchRow("🚘 Cho phép kết nối Android Auto", settings.allowAndroidAuto) {
                         cb.onUpdateSettings(settings.copy(allowAndroidAuto = !settings.allowAndroidAuto))
                     }
-                    OptionChipRow(
-                        title = "Vị trí cảnh báo Auto:",
-                        options = listOf(false to "Bên trái", true to "Bên phải"),
-                        selected = settings.alertSideRight
-                    ) { cb.onUpdateSettings(settings.copy(alertSideRight = it)) }
-                    SettingsSwitchRow("⚡ Trạm sạc EV & Cây xăng", settings.showEvStations) {
-                        cb.onUpdateSettings(settings.copy(showEvStations = !settings.showEvStations))
-                    }
-                    SettingsSwitchRow("🚙 Chế độ đi theo đoàn", settings.isConvoyEnabled) {
-                        cb.onUpdateSettings(settings.copy(isConvoyEnabled = !settings.isConvoyEnabled))
+                    SettingsSwitchRow("🍎 Cho phép kết nối Apple CarPlay", settings.allowAppleCarPlay) {
+                        cb.onUpdateSettings(settings.copy(allowAppleCarPlay = !settings.allowAppleCarPlay))
                     }
                     Button(
                         onClick = { cb.onUpdateSettings(AppSettings()) },
@@ -2419,11 +2427,45 @@ private fun SettingsNavTabContent(
         selected = settings.rerouteSensitivity
     ) { cb.onUpdateSettings(settings.copy(rerouteSensitivity = it)) }
 
-    OptionChipRow(
-        title = "Màu đường dẫn đường:",
-        options = RouteLineColorMode.entries.map { it to it.label },
-        selected = settings.routeLineColorMode
-    ) { cb.onUpdateSettings(settings.copy(routeLineColorMode = it)) }
+    Text("Màu đường dẫn đường:", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RouteLineColorMode.entries.forEach { rc ->
+            val selected = settings.routeLineColorMode == rc
+            val swatch = Color(android.graphics.Color.parseColor(rc.hexColor))
+            Row(
+                modifier = Modifier
+                    .background(if (selected) Color(0xFF1E3A8A) else Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                    .border(1.5.dp, if (selected) Color(0xFF38BDF8) else Color(0xFF334155), RoundedCornerShape(10.dp))
+                    .clickable { cb.onUpdateSettings(settings.copy(routeLineColorMode = rc)) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .background(swatch, CircleShape)
+                        .border(1.dp, Color.White, CircleShape)
+                )
+                Text(rc.label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    SettingsSwitchRow("🚗 Giả lập chuyến đi", state.isSimulating, cb.onToggleSimulating)
+    SettingsSwitchRow("📝 Lưu lịch sử di chuyển", settings.saveTripHistory) {
+        cb.onUpdateSettings(settings.copy(saveTripHistory = !settings.saveTripHistory))
+    }
+    SettingsSwitchRow("⚡ Trạm sạc EV & Cây xăng", settings.showEvStations) {
+        cb.onUpdateSettings(settings.copy(showEvStations = !settings.showEvStations))
+    }
+    SettingsSwitchRow("🚙 Chế độ đi theo đoàn", settings.isConvoyEnabled) {
+        cb.onUpdateSettings(settings.copy(isConvoyEnabled = !settings.isConvoyEnabled))
+    }
 
     SettingsSwitchRow("🎯 Chế độ tập trung dẫn đường", settings.focusNavigationMode) {
         cb.onUpdateSettings(settings.copy(focusNavigationMode = !settings.focusNavigationMode))

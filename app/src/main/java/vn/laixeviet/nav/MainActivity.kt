@@ -474,14 +474,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 )
             }
 
-            val cameraAlerts = remember(smoothLat, smoothLon, carBearing, speedKmh, safetyPoints, activeRoute, settings.showCameraLayer) {
+            val enabledSafetyPoints = remember(
+                safetyPoints,
+                settings.showCameraLayer,
+                settings.alertCamPhatNguoi,
+                settings.alertCamTocDo,
+                settings.alertCamDenDo,
+                settings.alertCamGiaoThong,
+                settings.alertSpeedSigns
+            ) {
                 if (!settings.showCameraLayer) emptyList()
-                else ForwardConeEngine.scan(
+                else safetyPoints.filter { pt ->
+                    when (pt.category) {
+                        SafetyCategory.CAMERA_PHAT_NGUOI -> settings.alertCamPhatNguoi
+                        SafetyCategory.CAMERA_TOC_DO -> settings.alertCamTocDo
+                        SafetyCategory.CAMERA_DEN_DO -> settings.alertCamDenDo
+                        SafetyCategory.CAMERA_GIAO_THONG -> settings.alertCamGiaoThong
+                        SafetyCategory.BIEN_BAO -> settings.alertSpeedSigns
+                    }
+                }
+            }
+            val cameraAlerts = remember(smoothLat, smoothLon, carBearing, speedKmh, enabledSafetyPoints, activeRoute) {
+                ForwardConeEngine.scan(
                     carLat = smoothLat,
                     carLon = smoothLon,
                     carBearingDeg = carBearing,
                     speedKmh = speedKmh,
-                    points = safetyPoints,
+                    points = enabledSafetyPoints,
                     routeCoords = activeRoute?.coordinates.orEmpty()
                 ).take(2)
             }
@@ -1226,7 +1245,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         if (pinnedLocation != null) buildFeatureCollection(listOf(pinnedLocation!!)) else emptyFeatureCollection()
                     )
 
-                    val camPts = if (settings.showCameraLayer) safetyPoints else emptyList()
+                    val camPts = enabledSafetyPoints
                     style.getSourceAs<GeoJsonSource>("bien-bao-src")?.setGeoJson(
                         buildFeatureCollection(camPts.filter { it.category == SafetyCategory.BIEN_BAO }.map { it.lat to it.lon })
                     )
@@ -1256,7 +1275,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     style.getSourceAs<GeoJsonSource>("alt-route-source")?.setGeoJson(altFc)
 
                     style.getLayerAs<LineLayer>("route-layer")?.setProperties(
-                        PropertyFactory.lineColor("#2563EB")
+                        PropertyFactory.lineColor(settings.routeLineColorMode.hexColor)
                     )
                     val routeCoords = activeRoute?.coordinates.orEmpty()
                     style.getSourceAs<GeoJsonSource>("route-source")?.setGeoJson(
@@ -2146,7 +2165,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         } else raw
         val targetH = 156
         val targetW = ((cropped.width.toFloat() / cropped.height.toFloat().coerceAtLeast(1f)) * targetH).toInt().coerceAtLeast(32)
-        return Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+        val scaled = Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
+        if (vehicleColor == VehicleColor.WHITE) return scaled
+        val tint = android.graphics.Color.parseColor(vehicleColor.hexColor)
+        val tR = android.graphics.Color.red(tint) / 255f
+        val tG = android.graphics.Color.green(tint) / 255f
+        val tB = android.graphics.Color.blue(tint) / 255f
+        val out = scaled.copy(Bitmap.Config.ARGB_8888, true)
+        val sPixels = IntArray(targetW * targetH)
+        out.getPixels(sPixels, 0, targetW, 0, 0, targetW, targetH)
+        for (i in sPixels.indices) {
+            val px = sPixels[i]
+            val a = (px ushr 24) and 0xFF
+            if (a < 20) continue
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            val minC = minOf(r, minOf(g, b))
+            val maxC = maxOf(r, maxOf(g, b))
+            if (minC >= 180 && (maxC - minC) <= 34) {
+                val nr = (r * tR).toInt().coerceIn(0, 255)
+                val ng = (g * tG).toInt().coerceIn(0, 255)
+                val nb = (b * tB).toInt().coerceIn(0, 255)
+                sPixels[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+            }
+        }
+        out.setPixels(sPixels, 0, targetW, 0, 0, targetW, targetH)
+        return out
     }
 
     private fun emptyFeatureCollection(): String = """{"type":"FeatureCollection","features":[]}"""
