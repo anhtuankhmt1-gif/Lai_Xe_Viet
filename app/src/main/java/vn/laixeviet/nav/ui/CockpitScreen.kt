@@ -454,34 +454,35 @@ fun CockpitOverlay(
                     .clickable { cb.onOpenAiOverlay() },
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.size(34.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * 0.46f
-                    val cy = h * 0.54f
-                    val r = w * 0.38f
-                    val mainSpark = Path().apply {
-                        moveTo(cx, cy - r)
-                        quadraticTo(cx, cy, cx + r, cy)
-                        quadraticTo(cx, cy, cx, cy + r)
-                        quadraticTo(cx, cy, cx - r, cy)
-                        quadraticTo(cx, cy, cx, cy - r)
-                        close()
+                Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        drawCircle(
+                            color = Color(0x55E0F2FE),
+                            radius = w * 0.43f,
+                            style = Stroke(width = 1.6f)
+                        )
+                        val sx = w * 0.77f
+                        val sy = h * 0.22f
+                        val sr = w * 0.14f
+                        val spark = Path().apply {
+                            moveTo(sx, sy - sr)
+                            quadraticTo(sx, sy, sx + sr, sy)
+                            quadraticTo(sx, sy, sx, sy + sr)
+                            quadraticTo(sx, sy, sx - sr, sy)
+                            quadraticTo(sx, sy, sx, sy - sr)
+                            close()
+                        }
+                        drawPath(spark, color = Color(0xFFE0F2FE))
                     }
-                    drawPath(mainSpark, color = Color.White)
-
-                    val sx = w * 0.78f
-                    val sy = h * 0.24f
-                    val sr = w * 0.16f
-                    val miniSpark = Path().apply {
-                        moveTo(sx, sy - sr)
-                        quadraticTo(sx, sy, sx + sr, sy)
-                        quadraticTo(sx, sy, sx, sy + sr)
-                        quadraticTo(sx, sy, sx - sr, sy)
-                        quadraticTo(sx, sy, sx, sy - sr)
-                        close()
-                    }
-                    drawPath(miniSpark, color = Color(0xFFE0F2FE))
+                    Text(
+                        "AI",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 0.8.sp
+                    )
                 }
             }
         }

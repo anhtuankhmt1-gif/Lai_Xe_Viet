@@ -91,9 +91,11 @@ class FloatingSpeedBubbleService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
             if (nm?.getNotificationChannel(channelId) == null) {
-                nm?.createNotificationChannel(
-                    NotificationChannel(channelId, "Bong bóng Lái Xe Việt", NotificationManager.IMPORTANCE_LOW)
-                )
+                val ch = NotificationChannel(channelId, "Bong bóng Lái Xe Việt", NotificationManager.IMPORTANCE_MIN).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm?.createNotificationChannel(ch)
             }
         }
         val openIntent = PendingIntent.getActivity(
@@ -139,7 +141,9 @@ class FloatingSpeedBubbleService : Service() {
                 }
             }
             locCallback = cb
-            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L).build()
+            val req = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3000L)
+                .setMinUpdateDistanceMeters(6f)
+                .build()
             fusedClient?.requestLocationUpdates(req, cb, Looper.getMainLooper())
         }
     }

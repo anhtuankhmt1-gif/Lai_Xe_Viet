@@ -240,7 +240,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }.exceptionOrNull()?.localizedMessage
 
         runCatching { tts = TextToSpeech(applicationContext, this) }
-        runCatching { toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85) }
+        toneGen = null
         runCatching { fusedLocationClient = LocationServices.getFusedLocationProviderClient(this) }
         runCatching {
             permissionLauncher.launch(
@@ -1137,7 +1137,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (idx != currentStepIndex) currentStepIndex = idx
             }
             val currentStep = activeRoute?.steps?.getOrNull(currentStepIndex.coerceIn(0, (activeRoute?.steps?.lastIndex ?: 0).coerceAtLeast(0)))
-            val currentRoadName = currentStep?.roadName?.takeIf { it != "Đường phía trước" } ?: liveRoadInfo?.roadName ?: "Đường bộ Việt Nam"
+            var liveLocationLabel by remember { mutableStateOf<String?>(null) }
+            val currentRoadName = liveLocationLabel?.takeIf { it.isNotBlank() }
+                ?: liveRoadInfo?.roadName?.takeIf { it != "Đường bộ Việt Nam" }
+                ?: currentStep?.roadName?.takeIf { it != "Đường phía trước" && it != "Đường bộ Việt Nam" }
+                ?: String.format(java.util.Locale.US, "%.4f, %.4f", smoothLat, smoothLon)
 
             val currentLanes = currentStep?.lanes.orEmpty()
             val isPeakHourActive = OfflineRouteCache.isPeakHourNow()
@@ -1173,17 +1177,40 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             var lastRoadQueryLat by remember { mutableDoubleStateOf(0.0) }
             var lastRoadQueryLon by remember { mutableDoubleStateOf(0.0) }
-            LaunchedEffect((carLat * 800).toInt(), (carLon * 800).toInt()) {
+            LaunchedEffect((carLat * 800).toInt(), (carLon * 800).toInt(), hadInitialFix) {
                 val d = if (lastRoadQueryLat == 0.0) 9999.0 else RoutingClient.haversineMeters(lastRoadQueryLat, lastRoadQueryLon, carLat, carLon)
                 if (d >= 90.0) {
                     lastRoadQueryLat = carLat
                     lastRoadQueryLon = carLon
+                    val geocoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            val list = android.location.Geocoder(this@MainActivity, java.util.Locale("vi", "VN"))
+                                .getFromLocation(carLat, carLon, 1)
+                            val addr = list?.firstOrNull()
+                            if (addr != null) {
+                                val parts = listOfNotNull(
+                                    addr.thoroughfare?.takeIf { it.isNotBlank() },
+                                    addr.subLocality?.takeIf { it.isNotBlank() } ?: addr.locality?.takeIf { it.isNotBlank() },
+                                    addr.subAdminArea?.takeIf { it.isNotBlank() } ?: addr.adminArea?.takeIf { it.isNotBlank() }
+                                ).distinct()
+                                if (parts.isNotEmpty()) parts.joinToString(", ")
+                                else addr.getAddressLine(0)?.takeIf { it.isNotBlank() }
+                            } else null
+                        }.getOrNull()
+                    }
+                    if (!geocoded.isNullOrBlank()) {
+                        liveLocationLabel = geocoded
+                    }
                     val info = RoutingClient.fetchCurrentRoadInfo(carLat, carLon)
                     if (info != null) {
                         if (liveRoadInfo != null && liveRoadInfo?.roadName != info.roadName) {
                             activeSignOverrideLimit = null
                         }
                         liveRoadInfo = info
+                        if (liveLocationLabel.isNullOrBlank() && info.roadName != "Đường bộ Việt Nam") {
+                            liveLocationLabel = info.roadName
+                        }
                     }
                 }
             }
@@ -1326,7 +1353,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            DisposableEffect(hasLocationPerm, isNavigating, isSimulating, settings.rerouteSensitivity, settings.gpsSpeedOffsetKmh, settings.speedWarningMargin) {
+            var isGpsStationary by remember { mutableStateOf(false) }
+            var stationarySinceMs by remember { mutableLongStateOf(0L) }
+            DisposableEffect(hasLocationPerm, isNavigating, isSimulating, isGpsStationary, settings.rerouteSensitivity, settings.gpsSpeedOffsetKmh, settings.speedWarningMargin) {
                 val client = fusedLocationClient
                 val hasLoc = hasLocationPerm ||
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -1363,6 +1392,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         return
                     }
                     if (gpsSpd >= 10) lastMovingSpeedKmh = gpsSpd
+                    val nowLocMs = System.currentTimeMillis()
+                    if (!isNavigating && !isSimulating && gpsSpd < 3 && jumpMeters < 15.0) {
+                        if (stationarySinceMs == 0L) stationarySinceMs = nowLocMs
+                        else if (nowLocMs - stationarySinceMs >= 10_000L && !isGpsStationary) {
+                            isGpsStationary = true
+                        }
+                    } else {
+                        stationarySinceMs = 0L
+                        if (isGpsStationary) isGpsStationary = false
+                    }
                     targetGpsLat = snappedLat
                     targetGpsLon = snappedLon
                     if (!hadInitialFix || jumpMeters > 120.0) {
@@ -1439,11 +1478,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { loc ->
                                 if (loc != null) applyGpsLocation(loc)
                             }
-                            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
-                                .setMinUpdateIntervalMillis(500L)
-                                .setMinUpdateDistanceMeters(1.5f)
-                                .setWaitForAccurateLocation(true)
-                                .build()
+                            val req = if (isGpsStationary && !isNavigating) {
+                                LocationRequest.Builder(Priority.PRIORITY_PASSIVE, 20000L)
+                                    .setMinUpdateDistanceMeters(15f)
+                                    .build()
+                            } else {
+                                LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+                                    .setMinUpdateIntervalMillis(500L)
+                                    .setMinUpdateDistanceMeters(1.5f)
+                                    .setWaitForAccurateLocation(true)
+                                    .build()
+                            }
                             client.requestLocationUpdates(req, callback, Looper.getMainLooper())
                         }
                     }
