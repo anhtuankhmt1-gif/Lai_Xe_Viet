@@ -262,6 +262,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var targetGpsLat by remember { mutableDoubleStateOf(defaultLat) }
             var targetGpsLon by remember { mutableDoubleStateOf(defaultLon) }
             var targetGpsBearing by remember { mutableDoubleStateOf(0.0) }
+            var lastGpsFixMs by remember { mutableLongStateOf(0L) }
+            var isGpsSignalLost by remember { mutableStateOf(false) }
             var manualZoomUntilMs by remember { mutableLongStateOf(0L) }
             var speedKmh by remember { mutableIntStateOf(0) }
             var speedLimit by remember { mutableIntStateOf(50) }
@@ -1169,6 +1171,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                 fun applyGpsLocation(loc: android.location.Location) {
                     if (isSimulating) return
+                    val hadInitialFix = lastGpsFixMs > 0L
+                    lastGpsFixMs = System.currentTimeMillis()
+                    if (isGpsSignalLost) {
+                        isGpsSignalLost = false
+                        if (aiReplyBanner?.contains("Mất tín hiệu GPS") == true) {
+                            aiReplyBanner = null
+                        }
+                    }
+                    val gpsSpd = if (loc.hasSpeed()) ((loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh).coerceAtLeast(0) else 0
                     val routeForSnap = activeRoute
                     val (snappedLat, snappedLon) = if (isNavigating && routeForSnap != null) {
                         RoutingClient.snapToRoute(loc.latitude, loc.longitude, routeForSnap.coordinates)
@@ -1176,16 +1187,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         loc.latitude to loc.longitude
                     }
                     val jumpMeters = RoutingClient.haversineMeters(carLat, carLon, snappedLat, snappedLon)
+                    // Bỏ bám/trôi GPS khi xe dừng tại chỗ (< 3 km/h và trôi < 8m)
+                    if (gpsSpd < 3 && jumpMeters < 8.0 && hadInitialFix) {
+                        return
+                    }
                     targetGpsLat = snappedLat
                     targetGpsLon = snappedLon
                     if (jumpMeters > 150.0) {
                         carLat = snappedLat
                         carLon = snappedLon
                     }
-                    if (loc.hasBearing()) targetGpsBearing = loc.bearing.toDouble()
+                    if (loc.hasBearing() && gpsSpd >= 5) targetGpsBearing = loc.bearing.toDouble()
                 }
 
                 val callback = object : LocationCallback() {
+                    override fun onLocationAvailability(availability: LocationAvailability) {
+                        if (!isSimulating && hasLoc && !availability.isLocationAvailable) {
+                            isGpsSignalLost = true
+                            aiReplyBanner = "📡 Mất tín hiệu GPS! Đang chờ định vị lại..."
+                        }
+                    }
                     override fun onLocationResult(result: LocationResult) {
                         if (isSimulating) return
                         val loc = result.lastLocation ?: return
@@ -1346,6 +1367,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            LaunchedEffect(hasLocationPerm, isSimulating) {
+                if (isSimulating || !hasLocationPerm) return@LaunchedEffect
+                while (!isSimulating) {
+                    delay(4000L)
+                    if (lastGpsFixMs > 0L && System.currentTimeMillis() - lastGpsFixMs > 12_000L) {
+                        if (!isGpsSignalLost) {
+                            isGpsSignalLost = true
+                            aiReplyBanner = "📡 Mất tín hiệu GPS! Đang chờ định vị lại..."
+                        }
+                    }
+                }
+            }
+
             LaunchedEffect(isSimulating) {
                 if (isSimulating) return@LaunchedEffect
                 var lastNs = System.nanoTime()
@@ -1357,22 +1391,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val rotAlpha = 1.0 - kotlin.math.exp(-5.5 * dtSec)
                     val dLat = targetGpsLat - carLat
                     val dLon = targetGpsLon - carLon
-                    if (kotlin.math.abs(dLat) > 1e-8 || kotlin.math.abs(dLon) > 1e-8) {
+                    val hasPosDelta = kotlin.math.abs(dLat) > 1e-7 || kotlin.math.abs(dLon) > 1e-7
+                    if (hasPosDelta) {
                         carLat += dLat * posAlpha
                         carLon += dLon * posAlpha
                     }
                     val bDiff = (targetGpsBearing - carBearing + 540.0) % 360.0 - 180.0
-                    if (kotlin.math.abs(bDiff) > 0.1) {
+                    val hasRotDelta = kotlin.math.abs(bDiff) > 0.25
+                    if (hasRotDelta) {
                         val maxStep = 90.0 * dtSec
                         val delta = (bDiff * rotAlpha).coerceIn(-maxStep, maxStep)
                         carBearing = (carBearing + delta + 360.0) % 360.0
                     }
-                    if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
-                        val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
-                        mapZoomLevel += (targetZ - mapZoomLevel) * (1.0 - kotlin.math.exp(-2.5 * dtSec))
+                    // Chỉ bám camera liên tục khi xe đang di chuyển (>= 3 km/h) hoặc đang hội tụ vị trí mới
+                    val isMoving = speedKmh >= 3 || hasPosDelta || hasRotDelta
+                    if (isMoving) {
+                        if (isFollowGps && System.currentTimeMillis() > manualZoomUntilMs) {
+                            val targetZ = RoutingClient.smartZoomForSpeed(speedKmh, settings.defaultNavZoom.toDouble())
+                            mapZoomLevel += (targetZ - mapZoomLevel) * (1.0 - kotlin.math.exp(-2.5 * dtSec))
+                        }
+                        syncCarAndCamera(carLat, carLon, carBearing, isFollowGps)
                     }
-                    syncCarAndCamera(carLat, carLon, carBearing, isFollowGps)
-                    delay(16L)
+                    delay(if (isMoving) 16L else 120L)
                 }
             }
 
