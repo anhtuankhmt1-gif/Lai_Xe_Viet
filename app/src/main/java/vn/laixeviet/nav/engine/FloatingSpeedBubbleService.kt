@@ -159,9 +159,9 @@ class FloatingSpeedBubbleService : Service() {
 
         val d = resources.displayMetrics.density
         val pillBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#EB0F172A"))
+            setColor(Color.TRANSPARENT)
             cornerRadius = 31 * d
-            setStroke((1.8f * d).toInt(), Color.parseColor("#38BDF8"))
+            setStroke((1.5f * d).toInt(), Color.parseColor("#8838BDF8"))
         }
 
         val root = LinearLayout(this).apply {
@@ -185,18 +185,22 @@ class FloatingSpeedBubbleService : Service() {
             gravity = Gravity.CENTER
             setPadding((11 * d).toInt(), 0, (11 * d).toInt(), 0)
         }
+        val shadowColor = Color.parseColor("#E60F172A")
         speedView = TextView(this).apply {
             text = "${FloatingBubbleState.speedKmh}"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
+            setShadowLayer(4f * d, 0f, 1.5f * d, shadowColor)
             gravity = Gravity.CENTER
             setIncludeFontPadding(false)
         }
         val unitView = TextView(this).apply {
             text = "km/h"
             textSize = 10f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F1F5F9"))
+            setShadowLayer(3.5f * d, 0f, 1f * d, shadowColor)
             gravity = Gravity.CENTER
             setIncludeFontPadding(false)
         }
@@ -205,6 +209,7 @@ class FloatingSpeedBubbleService : Service() {
             textSize = 8.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#34D399"))
+            setShadowLayer(3.5f * d, 0f, 1f * d, shadowColor)
             gravity = Gravity.CENTER
             setIncludeFontPadding(false)
             setPadding(0, (1 * d).toInt(), 0, 0)

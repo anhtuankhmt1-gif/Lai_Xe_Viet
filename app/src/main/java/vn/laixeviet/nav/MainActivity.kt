@@ -368,7 +368,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var mapZoomLevel by remember { mutableDoubleStateOf(15.8) }
             var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
             var mapViewRef by remember { mutableStateOf<MapView?>(null) }
-            var spokenAlertId by remember { mutableStateOf<String?>(null) }
+            val spokenAlertTimes = remember { mutableMapOf<String, Long>() }
+            val spokenExitTimes = remember { mutableMapOf<String, Long>() }
             var spokenTollId by remember { mutableStateOf<String?>(null) }
 
             val activeRoute = routes.getOrNull(selectedRouteIndex)
@@ -1283,26 +1284,46 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
+            LaunchedEffect(activeRoute) {
+                activeSpokenAlertPoint = null
+                spokenAlertTimes.clear()
+                spokenExitTimes.clear()
+            }
+
             LaunchedEffect(cameraAlerts, audioMode, isNavigating, isSimulating, speedKmh) {
                 val isActiveDrive = isNavigating || isSimulating || speedKmh >= 5
                 if (!isActiveDrive) return@LaunchedEffect
+                val nowMs = System.currentTimeMillis()
                 val prevPt = activeSpokenAlertPoint
                 if (prevPt != null) {
                     val still = cameraAlerts.firstOrNull { it.point.id == prevPt.id }
-                    if (still == null || still.distanceMeters <= 35) {
+                    val distToPrev = RoutingClient.haversineMeters(smoothLat, smoothLon, prevPt.lat, prevPt.lon)
+                    val passed = (still != null && still.distanceMeters <= 35) || (still == null && distToPrev <= 45.0)
+                    if (passed) {
                         activeSpokenAlertPoint = null
-                        val exitMsg = buildExitVoiceAlert(prevPt)
-                        if (exitMsg != null) {
-                            speakIfAllowed(exitMsg, isAlert = true, utteranceId = "cam_exit")
+                        val lastExit = spokenExitTimes[prevPt.id] ?: 0L
+                        if (nowMs - lastExit > 300_000L) {
+                            spokenExitTimes[prevPt.id] = nowMs
+                            val exitMsg = buildExitVoiceAlert(prevPt)
+                            if (exitMsg != null) {
+                                speakIfAllowed(exitMsg, isAlert = true, utteranceId = "cam_exit")
+                            }
                         }
+                    } else if (still == null && distToPrev > 120.0) {
+                        activeSpokenAlertPoint = null
                     }
                 }
                 val camFirst = cameraAlerts.firstOrNull {
-                    it.point.category != SafetyCategory.BIEN_BAO && it.distanceMeters <= 650 && spokenAlertId != it.point.id
+                    it.point.category != SafetyCategory.BIEN_BAO &&
+                        it.distanceMeters in 45..650 &&
+                        nowMs - (spokenAlertTimes[it.point.id] ?: 0L) > 300_000L
                 }
-                val first = camFirst ?: cameraAlerts.firstOrNull { it.distanceMeters <= 600 && spokenAlertId != it.point.id }
+                val first = camFirst ?: cameraAlerts.firstOrNull {
+                    it.distanceMeters in 45..600 &&
+                        nowMs - (spokenAlertTimes[it.point.id] ?: 0L) > 300_000L
+                }
                 if (first != null) {
-                    spokenAlertId = first.point.id
+                    spokenAlertTimes[first.point.id] = nowMs
                     val msg = buildConciseVoiceAlert(first.point)
                     if (msg != null) {
                         activeSpokenAlertPoint = first.point
@@ -1476,7 +1497,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             PropertyFactory.iconRotationAlignment("map")
                         )
                         st.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(
-                            PropertyFactory.visibility(vis)
+                            PropertyFactory.visibility(Property.NONE)
                         )
                     }
                     if (!useComposeCar) {
@@ -1731,7 +1752,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     lastLockPerp = useComposeCar
                     val vis = if (useComposeCar) Property.NONE else Property.VISIBLE
                     st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(PropertyFactory.visibility(vis))
-                    st.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(PropertyFactory.visibility(vis))
+                    st.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(PropertyFactory.visibility(Property.NONE))
                 }
             }
 
@@ -1757,14 +1778,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         PropertyFactory.iconSize(mapCarScale)
                     )
                     style.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(
-                        PropertyFactory.visibility(vis),
-                        PropertyFactory.circleRadius(20f * settings.vehicleFreeScale)
+                        PropertyFactory.visibility(Property.NONE)
                     )
                 }
                 if (isFollowGps) syncCarAndCamera(carLat, carLon, carBearing, true)
             }
 
-            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, isSimulating, (smoothLat * 250).toInt(), (smoothLon * 250).toInt(), speedKmh, mapRef) {
+            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, isSimulating, (smoothLat * 1500).toInt(), (smoothLon * 1500).toInt(), speedKmh, mapRef) {
                 mapRef?.getStyle { style ->
                     style.getSourceAs<GeoJsonSource>("pin-source")?.setGeoJson(
                         if (pinnedLocation != null) buildFeatureCollection(listOf(pinnedLocation!!)) else emptyFeatureCollection()
@@ -1773,37 +1793,35 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val camPts = enabledSafetyPoints
                     val rCoords = activeRoute?.coordinates.orEmpty()
                     val isMovingOrNav = isNavigating || isSimulating || speedKmh >= 5
-                    val nearbySigns = if (!isMovingOrNav) {
-                        emptyList()
-                    } else {
-                        camPts.filter { pt ->
-                            if (pt.category != SafetyCategory.BIEN_BAO) return@filter false
-                            val dist = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon)
-                            if (dist > 1500.0) return@filter false
-                            rCoords.isEmpty() || RoutingClient.minDistanceToRouteSegmentsMeters(pt.lat, pt.lon, rCoords) <= 80.0
-                        }
+                    val nearbyRadiusM = 650.0
+                    fun isNearCar(pt: SafetyPoint): Boolean {
+                        if (!isMovingOrNav) return false
+                        val dist = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon)
+                        if (dist > nearbyRadiusM) return false
+                        return rCoords.isEmpty() || RoutingClient.minDistanceToRouteSegmentsMeters(pt.lat, pt.lon, rCoords) <= 80.0
                     }
+                    val nearbySigns = camPts.filter { it.category == SafetyCategory.BIEN_BAO && isNearCar(it) }
                     style.getSourceAs<GeoJsonSource>("bien-bao-src")?.setGeoJson(
                         buildBienBaoFeatureCollection(nearbySigns)
                     )
                     style.getSourceAs<GeoJsonSource>("cam-phat-nguoi-src")?.setGeoJson(
-                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_PHAT_NGUOI }.map { it.lat to it.lon })
+                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_PHAT_NGUOI && isNearCar(it) }.map { it.lat to it.lon })
                     )
                     style.getSourceAs<GeoJsonSource>("cam-toc-do-src")?.setGeoJson(
-                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_TOC_DO }.map { it.lat to it.lon })
+                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_TOC_DO && isNearCar(it) }.map { it.lat to it.lon })
                     )
                     style.getSourceAs<GeoJsonSource>("cam-den-do-src")?.setGeoJson(
-                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_DEN_DO }.map { it.lat to it.lon })
+                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_DEN_DO && isNearCar(it) }.map { it.lat to it.lon })
                     )
                     style.getSourceAs<GeoJsonSource>("cam-gt-src")?.setGeoJson(
-                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_GIAO_THONG }.map { it.lat to it.lon })
+                        buildFeatureCollection(camPts.filter { it.category == SafetyCategory.CAMERA_GIAO_THONG && isNearCar(it) }.map { it.lat to it.lon })
                     )
 
-                    val altColors = listOf("#94A3B8", "#A855F7", "#F59E0B")
+                    val routePalette = listOf("#2563EB", "#10B981", "#F59E0B", "#A855F7")
                     val altFeatures = routes.mapIndexedNotNull { idx, r ->
                         if (idx == selectedRouteIndex || r.coordinates.size < 2) null
                         else {
-                            val col = altColors[idx % altColors.size]
+                            val col = routePalette[idx % routePalette.size]
                             val coords = r.coordinates.joinToString(",") { (la, lo) -> "[$lo,$la]" }
                             """{"type":"Feature","properties":{"color":"$col","routeIndex":$idx},"geometry":{"type":"LineString","coordinates":[$coords]}}"""
                         }
@@ -1811,8 +1829,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val altFc = if (altFeatures.isEmpty()) emptyFeatureCollection() else """{"type":"FeatureCollection","features":[${altFeatures.joinToString(",")}]}"""
                     style.getSourceAs<GeoJsonSource>("alt-route-source")?.setGeoJson(altFc)
 
+                    val activeLineColor = if (routes.size > 1) {
+                        routePalette[selectedRouteIndex.coerceAtLeast(0) % routePalette.size]
+                    } else {
+                        settings.routeLineColorMode.hexColor
+                    }
                     style.getLayerAs<LineLayer>("route-layer")?.setProperties(
-                        PropertyFactory.lineColor(settings.routeLineColorMode.hexColor)
+                        PropertyFactory.lineColor(activeLineColor)
                     )
                     val routeCoords = activeRoute?.coordinates.orEmpty()
                     style.getSourceAs<GeoJsonSource>("route-source")?.setGeoJson(
@@ -1922,7 +1945,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         PropertyFactory.iconImage(iconId),
                         PropertyFactory.iconAllowOverlap(true),
                         PropertyFactory.iconIgnorePlacement(true),
-                        PropertyFactory.iconSize(1.35f)
+                        PropertyFactory.iconSize(1.65f)
                     ))
                 }
                 style.addSource(GeoJsonSource("bien-bao-src", emptyFeatureCollection()))
@@ -1930,7 +1953,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     PropertyFactory.iconImage(Expression.coalesce(Expression.get("iconId"), Expression.literal("icon-bien-bao"))),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),
-                    PropertyFactory.iconSize(1.25f)
+                    PropertyFactory.iconSize(1.70f)
                 ))
                 style.addImage("icon-convoy", buildMapMarkerBitmap("convoy"))
                 style.addImage("icon-ev", buildMapMarkerBitmap("ev"))
@@ -1974,10 +1997,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 style.addSource(GeoJsonSource("car-source", buildFeatureCollection(listOf(smoothLat to smoothLon))))
                 val initMapCarScale = (58f * resources.displayMetrics.density / 156f) * settings.vehicleFreeScale
                 style.addLayer(CircleLayer("car-halo-layer", "car-source").withProperties(
-                    PropertyFactory.visibility(initVis),
-                    PropertyFactory.circleRadius(20f * settings.vehicleFreeScale),
+                    PropertyFactory.visibility(Property.NONE),
+                    PropertyFactory.circleRadius(0f),
                     PropertyFactory.circleColor("#0F172A"),
-                    PropertyFactory.circleOpacity(0.26f)
+                    PropertyFactory.circleOpacity(0f)
                 ))
                 style.addLayer(SymbolLayer("car-layer", "car-source").withProperties(
                     PropertyFactory.visibility(initVis),
@@ -2306,7 +2329,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 isFollowGps = false
                                 mapRef?.let { map ->
                                     val b = LatLngBounds.Builder()
-                                    resolvedRoutes[0].coordinates.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
+                                    resolvedRoutes.forEach { r ->
+                                        r.coordinates.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
+                                    }
                                     map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
                                 }
                                 speakIfAllowed("Đã tìm thấy ${resolvedRoutes.size} tuyến đường tới ${place.name}. Hãy chọn tuyến và bấm bắt đầu.", isAlert = false, utteranceId = "nav")

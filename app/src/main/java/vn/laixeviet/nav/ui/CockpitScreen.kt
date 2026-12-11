@@ -801,7 +801,7 @@ private fun CockpitTopHud(
                     VietnamTrafficSignIcon(
                         kind = VietnamSignKind.SPEED_LIMIT_START,
                         valueText = "${state.speedLimitKmh}",
-                        size = 56.dp
+                        size = 64.dp
                     )
 
                     state.nextSpeedLimit?.let { (nextLim, nextDist) ->
@@ -816,7 +816,7 @@ private fun CockpitTopHud(
                             VietnamTrafficSignIcon(
                                 kind = VietnamSignKind.SPEED_LIMIT_START,
                                 valueText = "$nextLim",
-                                size = 34.dp
+                                size = 42.dp
                             )
                         }
                     }
@@ -837,7 +837,7 @@ private fun CockpitTopHud(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            VietnamTrafficSignIcon(kind = sKind, valueText = sVal, size = 44.dp)
+                            VietnamTrafficSignIcon(kind = sKind, valueText = sVal, size = 54.dp)
                             Text(
                                 "${al.distanceMeters}m",
                                 color = Color(0xFF0F172A),
@@ -1087,17 +1087,26 @@ private fun CockpitBottomArea(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val routeChipColors = listOf(Color(0xFF2563EB), Color(0xFF10B981), Color(0xFFF59E0B), Color(0xFFA855F7))
                 state.routes.forEachIndexed { idx, r ->
                     val isSel = idx == state.selectedRouteIndex
+                    val rColor = routeChipColors[idx % routeChipColors.size]
                     val rKm = r.totalDistanceMeters / 1000.0
                     val rMins = (r.totalDurationSec / 60).coerceAtLeast(1)
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .background(if (isSel) Color(0xF01E3A8A) else Color(0xE60F172A), RoundedCornerShape(10.dp))
-                            .border(1.5.dp, if (isSel) Color(0xFF60A5FA) else Color(0xFF334155), RoundedCornerShape(10.dp))
+                            .background(if (isSel) Color(0xF50F172A) else Color(0xE60F172A), RoundedCornerShape(10.dp))
+                            .border(if (isSel) 2.dp else 1.dp, if (isSel) rColor else Color(0xFF334155), RoundedCornerShape(10.dp))
                             .clickable { cb.onSelectRouteIndex(idx) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .background(rColor, CircleShape)
+                        )
                         Text(
                             String.format("%sTuyến %d · %.1f km (%d phút)", if (isSel) "✓ " else "", idx + 1, rKm, rMins),
                             color = Color.White,
@@ -1151,18 +1160,10 @@ private fun CockpitBottomArea(
                 if (state.isFollowGps && !state.isNorthUp && !state.isRouteOverview && state.vehicleBitmap != null) {
                     val vScale = state.settings.vehicleFollowScale.coerceIn(0.5f, 2.2f)
                     val vHeightDp = (58f * vScale).dp
-                    val shadowSize = (40f * vScale).dp
                     Box(
                         modifier = Modifier.fillMaxWidth().height(vHeightDp),
                         contentAlignment = Alignment.BottomCenter
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(shadowSize)
-                                .background(Color(0x3D0F172A), CircleShape)
-                                .border(1.dp, Color(0x4D38BDF8), CircleShape)
-                        )
                         Image(
                             bitmap = state.vehicleBitmap.asImageBitmap(),
                             contentDescription = "Phương tiện",
