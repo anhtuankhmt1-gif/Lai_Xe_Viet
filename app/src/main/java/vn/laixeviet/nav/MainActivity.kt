@@ -1175,7 +1175,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         (it.category == SafetyCategory.BIEN_BAO || it.category == SafetyCategory.CAMERA_TOC_DO) &&
                             it.speedLimitKmh > 0 &&
                             RoutingClient.haversineMeters(smoothLat, smoothLon, it.lat, it.lon) <= 55.0
-                    }?.let { SafetyAlert(it, 0) }
+                    }?.let { ConeAlert(it, 0) }
                 if (passed != null) {
                     val t = passed.point.title.lowercase()
                     if ("hết" in t || "kết thúc" in t || "dp.134" in t || "r.421" in t) {
