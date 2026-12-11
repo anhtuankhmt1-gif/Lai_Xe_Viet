@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.view.KeyEvent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val kalman = KalmanFilter2D()
     private var fusedLocationClient: FusedLocationProviderClient? = null
     private var onVoiceResultCallback: ((List<String>) -> Unit)? = null
+    private var steeringVoiceTrigger: (() -> Unit)? = null
     private var isVoiceModalActive = false
 
     private val defaultLat = 11.5964
@@ -751,6 +753,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             onVoiceResultCallback = { candidates -> handleAiCommandCandidates(candidates) }
 
             fun startVoiceRecognition() {
+                steeringVoiceTrigger = { startVoiceRecognition() }
                 isVoiceModalActive = true
                 val launched = runCatching {
                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -1851,14 +1854,45 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             val turnText = currentStep?.instruction ?: "Đi thẳng theo tuyến đường"
-            LaunchedEffect(isNavigating, turnText, speedLimit, settings.allowAndroidAuto) {
+            var stoppedLightId by remember { mutableStateOf<String?>(null) }
+            var stoppedLightAtMs by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(speedKmh, cameraAlerts) {
+                val redLight = cameraAlerts.firstOrNull { it.point.category == SafetyCategory.CAMERA_DEN_DO && it.distanceMeters <= 55 }
+                if (speedKmh <= 2 && redLight != null) {
+                    if (stoppedLightId != redLight.point.id) {
+                        stoppedLightId = redLight.point.id
+                        stoppedLightAtMs = System.currentTimeMillis()
+                    }
+                } else if (speedKmh >= 12 && stoppedLightId != null) {
+                    val waitSec = ((System.currentTimeMillis() - stoppedLightAtMs) / 1000L).toInt()
+                    if (waitSec in 8..180) {
+                        OfflineRouteCache.recordRedWait(this@MainActivity, stoppedLightId!!, waitSec)
+                    }
+                    stoppedLightId = null
+                    stoppedLightAtMs = 0L
+                }
+            }
+
+            LaunchedEffect(isNavigating, turnText, nextManeuverDistMeters, speedLimit, currentLanes, audioMode, settings.allowAndroidAuto) {
                 CarNavState.currentInstruction = turnText
+                CarNavState.distanceMeters = if (nextManeuverDistMeters > 0) nextManeuverDistMeters else 500
                 CarNavState.speedLimitKmh = speedLimit
+                CarNavState.laneSummary = currentLanes.filter { it.valid }.joinToString("/") { it.indications.firstOrNull() ?: "thẳng" }
+                CarNavState.isMuted = (audioMode == AudioMode.MUTE)
+                CarNavState.onToggleMute = {
+                    audioMode = if (audioMode == AudioMode.MUTE) AudioMode.ALL else AudioMode.MUTE
+                }
+                CarNavState.onQuickReportTraffic = {
+                    val newInc = CommunityIncident("inc_aa_${System.currentTimeMillis()}", "Kẹt xe", "🚗", carLat, carLon, 1)
+                    incidents = listOf(newInc) + incidents
+                    aiReplyBanner = "🚗 Đã báo kẹt xe từ màn hình ô tô!"
+                }
                 val r = activeRoute
                 if (r != null) {
                     CarNavState.remainingKm = r.totalDistanceMeters / 1000.0
                     CarNavState.remainingDurationSec = r.totalDurationSec.toLong()
                 }
+                CarNavState.notifyUpdated()
                 if (isNavigating && settings.allowAndroidAuto) {
                     NavigationForegroundService.startOrUpdate(
                         this@MainActivity,
@@ -2037,8 +2071,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 carLat, carLon, place.lat, place.lon, place.name,
                                 avoidTolls = settings.avoidTolls, avoidMotorways = settings.avoidMotorways, isMotorbike = (settings.vehicleIconStyle == VehicleIconStyle.MOTORBIKE), isHeavyTruck = (settings.vehicleType == VehicleType.TRUCK_HEAVY)
                             )
-                            if (fetched.isNotEmpty()) {
-                                routes = fetched
+                            val resolvedRoutes = if (fetched.isNotEmpty()) {
+                                fetched
+                            } else {
+                                OfflineRouteCache.findCachedRoute(this@MainActivity, place.lat, place.lon, place.name)?.let { listOf(it) }.orEmpty()
+                            }
+                            if (resolvedRoutes.isNotEmpty()) {
+                                routes = resolvedRoutes
                                 selectedRouteIndex = 0
                                 simIndex = 0
                                 isOffRoute = false
@@ -2046,10 +2085,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 isFollowGps = false
                                 mapRef?.let { map ->
                                     val b = LatLngBounds.Builder()
-                                    fetched[0].coordinates.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
+                                    resolvedRoutes[0].coordinates.forEach { (la, lo) -> b.include(LatLng(la, lo)) }
                                     map.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 140), 500)
                                 }
-                                speakIfAllowed("Đã tìm thấy ${fetched.size} tuyến đường tới ${place.name}. Hãy chọn tuyến và bấm bắt đầu.", isAlert = false, utteranceId = "nav")
+                                speakIfAllowed("Đã tìm thấy ${resolvedRoutes.size} tuyến đường tới ${place.name}. Hãy chọn tuyến và bấm bắt đầu.", isAlert = false, utteranceId = "nav")
                                 val osmPts = RoutingClient.fetchOverpassSafetyPoints((carLat + place.lat) / 2, (carLon + place.lon) / 2)
                                 if (osmPts.isNotEmpty()) safetyPoints = (safetyPoints + osmPts).distinctBy { it.id }
                             }
@@ -2722,6 +2761,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             """{"type":"Feature","geometry":{"type":"LineString","coordinates":[$coords]}}"""
         }
         return """{"type":"FeatureCollection","features":[$features]}"""
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOICE_ASSIST || keyCode == KeyEvent.KEYCODE_HEADSETHOOK) {
+            steeringVoiceTrigger?.invoke()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onInit(status: Int) {

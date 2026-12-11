@@ -253,4 +253,24 @@ object CommunitySafetySync {
             out.distinctBy { it.id }
         }.getOrDefault(emptyList())
     }
+
+    fun mergeAndDeduplicatePoints(points: List<SafetyPoint>): List<SafetyPoint> {
+        val merged = mutableListOf<SafetyPoint>()
+        for (pt in points) {
+            val matchIdx = merged.indexOfFirst { existing ->
+                existing.category == pt.category &&
+                    RoutingClient.haversineMeters(existing.lat, existing.lon, pt.lat, pt.lon) <= 60.0
+            }
+            if (matchIdx >= 0) {
+                val cur = merged[matchIdx]
+                merged[matchIdx] = cur.copy(
+                    confidence = (cur.confidence + pt.confidence).coerceAtMost(99),
+                    expiresAtMs = maxOf(cur.expiresAtMs, pt.expiresAtMs)
+                )
+            } else {
+                merged.add(pt)
+            }
+        }
+        return merged
+    }
 }

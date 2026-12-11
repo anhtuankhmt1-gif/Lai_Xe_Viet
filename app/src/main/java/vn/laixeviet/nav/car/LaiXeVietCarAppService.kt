@@ -23,7 +23,16 @@ object CarNavState {
     @Volatile var speedLimitKmh: Int = 60
     @Volatile var remainingKm: Double = 0.0
     @Volatile var remainingDurationSec: Long = 0L
+    @Volatile var laneSummary: String = ""
     @Volatile var alertBanner: String = "Lái Xe Việt — Đang theo dõi camera & tốc độ"
+    @Volatile var isMuted: Boolean = false
+    @Volatile var onStateChanged: (() -> Unit)? = null
+    @Volatile var onToggleMute: (() -> Unit)? = null
+    @Volatile var onQuickReportTraffic: (() -> Unit)? = null
+
+    fun notifyUpdated() {
+        onStateChanged?.invoke()
+    }
 }
 
 class LaiXeVietCarAppService : CarAppService() {
@@ -34,6 +43,12 @@ class LaiXeVietCarAppService : CarAppService() {
 }
 
 class LaiXeVietCarScreen(carContext: CarContext) : Screen(carContext) {
+    init {
+        CarNavState.onStateChanged = {
+            runCatching { invalidate() }
+        }
+    }
+
     override fun onGetTemplate(): NavigationTemplate {
         val instLower = CarNavState.currentInstruction.lowercase()
         val maneuverType = when {
@@ -43,9 +58,15 @@ class LaiXeVietCarScreen(carContext: CarContext) : Screen(carContext) {
             instLower.contains("vòng xuyến") -> Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CW
             else -> Maneuver.TYPE_STRAIGHT
         }
+        val roadInfo = buildString {
+            append("Giới hạn ${CarNavState.speedLimitKmh} km/h")
+            if (CarNavState.laneSummary.isNotBlank()) {
+                append(" · Làn: ${CarNavState.laneSummary}")
+            }
+        }
         val step = Step.Builder(CarNavState.currentInstruction)
             .setManeuver(Maneuver.Builder(maneuverType).build())
-            .setRoad("Giới hạn ${CarNavState.speedLimitKmh} km/h")
+            .setRoad(roadInfo)
             .build()
 
         val routingInfo = RoutingInfo.Builder()
@@ -67,8 +88,20 @@ class LaiXeVietCarScreen(carContext: CarContext) : Screen(carContext) {
         val actionStrip = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
-                    .setTitle("Làm mới")
-                    .setOnClickListener { invalidate() }
+                    .setTitle(if (CarNavState.isMuted) "Bật âm" else "Tắt âm")
+                    .setOnClickListener {
+                        CarNavState.onToggleMute?.invoke()
+                        invalidate()
+                    }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setTitle("Báo kẹt")
+                    .setOnClickListener {
+                        CarNavState.onQuickReportTraffic?.invoke()
+                        invalidate()
+                    }
                     .build()
             )
             .build()
