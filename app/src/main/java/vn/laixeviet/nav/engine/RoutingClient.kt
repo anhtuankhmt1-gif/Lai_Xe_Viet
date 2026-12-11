@@ -950,6 +950,36 @@ object RoutingClient {
         )
     }
 
+    suspend fun fetchRoadRouteVia(
+        fromLat: Double,
+        fromLon: Double,
+        viaLat: Double,
+        viaLon: Double,
+        toLat: Double,
+        toLon: Double,
+        destName: String,
+        avoidTolls: Boolean = false,
+        avoidMotorways: Boolean = false
+    ): NavRoute? = withContext(Dispatchers.IO) {
+        val excludes = buildList {
+            if (avoidTolls) add("toll")
+            if (avoidMotorways) add("motorway")
+        }
+        val excludeParam = if (excludes.isNotEmpty()) "&exclude=${excludes.joinToString(",")}" else ""
+        val endpoints = listOf(
+            "https://router.project-osrm.org/route/v1/driving/$fromLon,$fromLat;$viaLon,$viaLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed$excludeParam",
+            "https://routing.openstreetmap.de/routed-car/route/v1/driving/$fromLon,$fromLat;$viaLon,$viaLat;$toLon,$toLat?overview=full&geometries=geojson&steps=true&annotations=speed$excludeParam"
+        )
+        for (ep in endpoints) {
+            val res = queryOsrmUrl(ep, destName, toLat, toLon)
+            if (res.isNotEmpty()) {
+                val r = res.first()
+                return@withContext r.copy(routeLabel = "Tuyến tự chọn · ${r.summaryRoads}")
+            }
+        }
+        null
+    }
+
     fun extractRouteTrafficSigns(route: NavRoute): List<SafetyPoint> {
         val out = mutableListOf<SafetyPoint>()
         val routeTag = "${route.destinationName.hashCode()}_${route.totalDistanceMeters}_${route.steps.size}"

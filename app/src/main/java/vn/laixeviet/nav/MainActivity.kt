@@ -1523,20 +1523,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     smoothCamBearing = if (kotlin.math.abs(bErr) < 0.05) targetCamBearing
                     else (smoothCamBearing + bErr.coerceIn(-4.0, 4.0) * 0.58 + 360.0) % 360.0
 
-                    val mvH = (mapViewRef?.height ?: 0).toFloat()
-                    if (mvH > 0f && kotlin.math.abs(bErr) < 4.0) {
-                        val density = resources.displayMetrics.density
-                        val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 105f * density)
-                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else (29f * settings.vehicleFollowScale)) * density
-                        val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull()
-                        if (curScreen != null) {
-                            val errY = desiredCarY - curScreen.y
-                            if (kotlin.math.abs(errY) >= 6f) {
-                                val step = errY * 0.45 * Math.pow(2.0, 16.0 - mapZoomLevel)
-                                lookAheadMeters = (lookAheadMeters + step).coerceIn(10.0, 6000.0)
-                            }
-                        }
-                    }
                     val targetTilt = if (settings.is3dPerspective) RoutingClient.smartTiltForSpeed(speedKmh) else 0.0
                     val moved = kotlin.math.abs(lat - lastCamMoveLat) > 1e-7 ||
                         kotlin.math.abs(lon - lastCamMoveLon) > 1e-7 ||
@@ -1554,6 +1540,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 buildCarCameraPosition(lat, lon, smoothCamBearing, mapZoomLevel, targetTilt)
                             )
                         )
+                    }
+                    val mvH = (mapViewRef?.height ?: 0).toFloat()
+                    if (mvH > 0f && kotlin.math.abs(bErr) < 6.0) {
+                        val density = resources.displayMetrics.density
+                        val topOfBottomBar = if (bottomBarTopYPx > 200f) bottomBarTopYPx else (mvH - 105f * density)
+                        val desiredCarY = topOfBottomBar - (if (isNorthUp) 28f else (29f * settings.vehicleFollowScale)) * density
+                        var adjusted = false
+                        for (_iter in 0 until 4) {
+                            val curScreen = runCatching { map.projection.toScreenLocation(LatLng(lat, lon)) }.getOrNull() ?: break
+                            val errY = desiredCarY - curScreen.y
+                            if (kotlin.math.abs(errY) < 3f) break
+                            val step = errY * 0.65 * Math.pow(2.0, 16.0 - mapZoomLevel)
+                            lookAheadMeters = (lookAheadMeters + step).coerceIn(10.0, 12000.0)
+                            map.moveCamera(
+                                CameraUpdateFactory.newCameraPosition(
+                                    buildCarCameraPosition(lat, lon, smoothCamBearing, mapZoomLevel, targetTilt)
+                                )
+                            )
+                            adjusted = true
+                        }
+                        if (adjusted) {
+                            lastCamMoveLat = lat
+                            lastCamMoveLon = lon
+                            lastCamMoveBearing = smoothCamBearing
+                            lastCamMoveZoom = mapZoomLevel
+                            lastCamMoveTilt = targetTilt
+                        }
                     }
                 }
             }
@@ -2169,11 +2182,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 var gestureStartZoom = mapZoomLevel
                                 map.addOnCameraIdleListener {
                                     val newZ = map.cameraPosition.zoom
-                                    if (gestureWasFollow && kotlin.math.abs(newZ - gestureStartZoom) > 0.08) {
+                                    if (gestureWasFollow && kotlin.math.abs(newZ - gestureStartZoom) > 0.05) {
                                         gestureWasFollow = false
                                         manualZoomUntilMs = System.currentTimeMillis() + 15000L
-                                        lookAheadMeters = (lookAheadMeters * Math.pow(2.0, gestureStartZoom - newZ)).coerceIn(10.0, 6000.0)
+                                        lookAheadMeters = (lookAheadMeters * Math.pow(2.0, gestureStartZoom - newZ)).coerceIn(10.0, 12000.0)
                                         mapZoomLevel = newZ
+                                        lastCamMoveZoom = -1.0
                                         isFollowGps = true
                                         syncCarAndCamera(carLat, carLon, carBearing, true)
                                     } else {
@@ -2197,26 +2211,61 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     true
                                 }
                                 map.addOnMapClickListener { point ->
-                                    if (routes.size > 1) {
-                                        val tapThresholdM = maxOf(55.0, 28.0 * Math.pow(2.0, 16.0 - mapZoomLevel))
-                                        var bestIdx = -1
-                                        var bestDist = Double.MAX_VALUE
+                                    if (routes.isNotEmpty()) {
+                                        val tapThresholdM = maxOf(65.0, 34.0 * Math.pow(2.0, 16.0 - mapZoomLevel))
+                                        var bestAltIdx = -1
+                                        var bestAltDist = Double.MAX_VALUE
+                                        var minAnyDist = Double.MAX_VALUE
                                         routes.forEachIndexed { idx, r ->
                                             val d = RoutingClient.minDistanceToRouteSegmentsMeters(point.latitude, point.longitude, r.coordinates)
-                                            if (d < bestDist) {
-                                                bestDist = d
-                                                bestIdx = idx
+                                            if (d < minAnyDist) minAnyDist = d
+                                            if (idx != selectedRouteIndex && d < bestAltDist) {
+                                                bestAltDist = d
+                                                bestAltIdx = idx
                                             }
                                         }
-                                        if (bestIdx >= 0 && bestDist <= tapThresholdM && bestIdx != selectedRouteIndex) {
-                                            selectedRouteIndex = bestIdx
+                                        if (bestAltIdx >= 0 && bestAltDist <= tapThresholdM) {
+                                            selectedRouteIndex = bestAltIdx
                                             simIndex = 0
                                             currentStepIndex = 1
-                                            val chosen = routes[bestIdx]
+                                            val chosen = routes[bestAltIdx]
                                             val km = chosen.totalDistanceMeters / 1000.0
                                             val mins = (chosen.totalDurationSec / 60).coerceAtLeast(1)
-                                            aiReplyBanner = String.format("✓ Đã chọn Tuyến %d (%.1f km · %d phút)", bestIdx + 1, km, mins)
-                                            speakIfAllowed("Đã chọn tuyến ${bestIdx + 1}", isAlert = false, utteranceId = "route_tap")
+                                            aiReplyBanner = String.format("✓ Đã chọn Tuyến %d (%.1f km · %d phút)", bestAltIdx + 1, km, mins)
+                                            speakIfAllowed("Đã chọn tuyến ${bestAltIdx + 1}", isAlert = false, utteranceId = "route_tap")
+                                            return@addOnMapClickListener true
+                                        }
+                                        val curRoute = activeRoute
+                                        if (!isNavigating && curRoute != null && minAnyDist > tapThresholdM) {
+                                            aiReplyBanner = "⏳ Đang tính tuyến tự chọn qua điểm vừa chạm..."
+                                            scope.launch {
+                                                val customRoute = RoutingClient.fetchRoadRouteVia(
+                                                    smoothLat, smoothLon,
+                                                    point.latitude, point.longitude,
+                                                    curRoute.destLat, curRoute.destLon,
+                                                    curRoute.destinationName,
+                                                    avoidTolls = settings.avoidTolls,
+                                                    avoidMotorways = settings.avoidMotorways
+                                                )
+                                                if (customRoute != null) {
+                                                    val updated = if (routes.size >= 4) {
+                                                        routes.take(3) + customRoute
+                                                    } else {
+                                                        routes + customRoute
+                                                    }
+                                                    routes = updated
+                                                    val newIdx = updated.lastIndex
+                                                    selectedRouteIndex = newIdx
+                                                    simIndex = 0
+                                                    currentStepIndex = 1
+                                                    val km = customRoute.totalDistanceMeters / 1000.0
+                                                    val mins = (customRoute.totalDurationSec / 60).coerceAtLeast(1)
+                                                    aiReplyBanner = String.format("✓ Tuyến tự chọn %d (%.1f km · %d phút)", newIdx + 1, km, mins)
+                                                    speakIfAllowed("Đã tạo tuyến tự chọn", isAlert = false, utteranceId = "route_custom")
+                                                } else {
+                                                    aiReplyBanner = "Không tìm được đường qua điểm vừa chạm."
+                                                }
+                                            }
                                             return@addOnMapClickListener true
                                         }
                                     }

@@ -35,6 +35,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -414,7 +415,7 @@ fun CockpitOverlay(
             }
 
             // Nút Trợ lý AI mặc định ngay trên nút Cài đặt, kéo thả tự do sát 2 mép trái/phải
-            val aiBtnSizePx = with(density) { 40.dp.toPx() }
+            val aiBtnSizePx = with(density) { 56.dp.toPx() }
             val snapMarginPx = with(density) { 28.dp.toPx() }
             Box(
                 modifier = Modifier
@@ -443,13 +444,42 @@ fun CockpitOverlay(
                             aiBtnOffsetY = (aiBtnOffsetY + dragAmount.y).coerceIn(minY, maxY)
                         }
                     }
-                    .size(40.dp)
-                    .background(Color(0xF04F46E5), CircleShape)
-                    .border(1.5.dp, Color(0xFFA5B4FC), CircleShape)
+                    .size(56.dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color(0x9938BDF8), Color(0x884F46E5), Color(0x661E1B4B))
+                        ),
+                        CircleShape
+                    )
                     .clickable { cb.onOpenAiOverlay() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("🤖", fontSize = 18.sp)
+                Canvas(modifier = Modifier.size(32.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val cx = w / 2f
+                    val cy = h / 2f
+                    drawCircle(
+                        color = Color(0x55FFFFFF),
+                        radius = w * 0.42f,
+                        style = Stroke(width = 1.6f)
+                    )
+                    val rOuter = w * 0.34f
+                    val rInner = w * 0.11f
+                    val star = Path().apply {
+                        moveTo(cx, cy - rOuter)
+                        lineTo(cx + rInner, cy - rInner)
+                        lineTo(cx + rOuter, cy)
+                        lineTo(cx + rInner, cy + rInner)
+                        lineTo(cx, cy + rOuter)
+                        lineTo(cx - rInner, cy + rInner)
+                        lineTo(cx - rOuter, cy)
+                        lineTo(cx - rInner, cy - rInner)
+                        close()
+                    }
+                    drawPath(star, color = Color.White)
+                    drawCircle(color = Color(0xFFBAE6FD), radius = w * 0.06f, center = Offset(cx + w * 0.28f, cy - h * 0.28f))
+                }
             }
         }
 
@@ -783,49 +813,35 @@ private fun CockpitTopHud(
             verticalAlignment = Alignment.Top
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val uniformSignSize = 62.dp
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
                         modifier = Modifier
+                            .widthIn(min = uniformSignSize)
+                            .height(uniformSignSize)
                             .background(if (isOver) Color(0xF0B91C1C) else Color(0xF00F172A), RoundedCornerShape(16.dp))
                             .border(2.dp, if (isOver) Color(0xFFFCA5A5) else Color(0xFF334155), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Text("${state.speedKmh}", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
-                        Text("KM/H", color = Color(0xFF94A3B8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("KM/H", color = Color(0xFF94A3B8), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
 
                     VietnamTrafficSignIcon(
                         kind = VietnamSignKind.SPEED_LIMIT_START,
                         valueText = "${state.speedLimitKmh}",
-                        size = 64.dp
+                        size = uniformSignSize
                     )
-
-                    state.nextSpeedLimit?.let { (nextLim, nextDist) ->
-                        Column(
-                            modifier = Modifier
-                                .background(Color(0xEE0F172A), RoundedCornerShape(12.dp))
-                                .border(1.5.dp, Color(0xFFF59E0B), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("Tiếp · ${nextDist}m", color = Color(0xFFFBBF24), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            VietnamTrafficSignIcon(
-                                kind = VietnamSignKind.SPEED_LIMIT_START,
-                                valueText = "$nextLim",
-                                size = 42.dp
-                            )
-                        }
-                    }
-
                 }
 
-                // Chỉ hiện biển báo tròn + khoảng cách bên dưới (giống hình 2), không hiện hộp thông tin
+                // Biển báo chuẩn đồng nhất kích thước luôn nằm phía dưới đồng hồ tốc độ
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     val camAlert = state.cameraAlerts.firstOrNull { it.point.category != SafetyCategory.BIEN_BAO }
@@ -837,16 +853,39 @@ private fun CockpitTopHud(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            VietnamTrafficSignIcon(kind = sKind, valueText = sVal, size = 54.dp)
+                            VietnamTrafficSignIcon(kind = sKind, valueText = sVal, size = uniformSignSize)
                             Text(
                                 "${al.distanceMeters}m",
                                 color = Color(0xFF0F172A),
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier
                                     .background(Color(0xE6FFFFFF), RoundedCornerShape(6.dp))
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             )
+                        }
+                    }
+                    if (topAlerts.size < 2 && signAlert == null) {
+                        state.nextSpeedLimit?.let { (nextLim, nextDist) ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                VietnamTrafficSignIcon(
+                                    kind = VietnamSignKind.SPEED_LIMIT_START,
+                                    valueText = "$nextLim",
+                                    size = uniformSignSize
+                                )
+                                Text(
+                                    "${nextDist}m",
+                                    color = Color(0xFF0F172A),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .background(Color(0xE6FFFFFF), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                     }
                 }
