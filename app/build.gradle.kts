@@ -14,9 +14,9 @@ android {
         applicationId = "vn.laixeviet.nav"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22600 + ciRunNumber
-        versionName = "2.26.$ciRunNumber"
-        buildConfigField("String", "PACKAGE_VERSION", "\"v2.26\"")
+        versionCode = 22700 + ciRunNumber
+        versionName = "2.27.$ciRunNumber"
+        buildConfigField("String", "PACKAGE_VERSION", "\"v2.27\"")
     }
 
     signingConfigs {

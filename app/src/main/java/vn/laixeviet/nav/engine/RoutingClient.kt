@@ -563,8 +563,8 @@ object RoutingClient {
         if (onlineResults.isEmpty()) {
             val commaParts = q.split(",").map { it.trim() }.filter { it.isNotBlank() }
             val simplified = q
-                .replace(Regex("^(số|so|nhà|nha)\s+\d+[a-zA-Z0-9/-]*\s+", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("^(đường|duong|phố|pho|hẻm|hem|ngõ|ngo)\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(số|so|nhà|nha)\\s+\\d+[a-zA-Z0-9/-]*\\s+", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^(đường|duong|phố|pho|hẻm|hem|ngõ|ngo)\\s+", RegexOption.IGNORE_CASE), "")
                 .trim()
             val retryQueries = buildList {
                 if (simplified.isNotBlank() && simplified != q) add(simplified)
@@ -573,7 +573,7 @@ object RoutingClient {
                     add(commaParts.drop(1).joinToString(", "))
                 }
                 if (q.contains(" ") && commaParts.size == 1) {
-                    val words = q.split(Regex("\s+")).filter { it.isNotBlank() }
+                    val words = q.split(Regex("\\s+")).filter { it.isNotBlank() }
                     if (words.size >= 3) add(words.drop(1).joinToString(" "))
                 }
             }.distinct()
