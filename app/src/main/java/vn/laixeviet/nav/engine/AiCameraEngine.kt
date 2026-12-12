@@ -75,7 +75,7 @@ class AiCameraEngine(
         future.addListener({
             if (!isRunning.get()) return@addListener
             runCatching {
-                val provider = future.get()
+                val provider: ProcessCameraProvider = future.get()
                 cameraProvider = provider
 
                 val analysis = ImageAnalysis.Builder()

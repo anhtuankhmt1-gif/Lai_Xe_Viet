@@ -14,9 +14,9 @@ android {
         applicationId = "vn.laixeviet.nav"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25400 + ciRunNumber
-        versionName = "2.54.$ciRunNumber"
-        buildConfigField("String", "PACKAGE_VERSION", "\"v2.54\"")
+        versionCode = 25500 + ciRunNumber
+        versionName = "2.55.$ciRunNumber"
+        buildConfigField("String", "PACKAGE_VERSION", "\"v2.55\"")
     }
 
     signingConfigs {
@@ -65,4 +65,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+    implementation("com.google.guava:guava:32.1.3-android")
 }
