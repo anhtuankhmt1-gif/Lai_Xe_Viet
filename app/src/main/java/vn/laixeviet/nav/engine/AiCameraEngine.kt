@@ -8,6 +8,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
@@ -43,6 +44,17 @@ class AiCameraEngine(
     private val visionDetector = AiVisionDetector(context)
     private val isRunning = AtomicBoolean(false)
     private var cameraProvider: ProcessCameraProvider? = null
+    private var previewSurfaceProvider: Preview.SurfaceProvider? = null
+    private var boundPreview: Preview? = null
+
+    fun attachPreviewSurfaceProvider(provider: Preview.SurfaceProvider?) {
+        previewSurfaceProvider = provider
+        mainHandler.post {
+            runCatching {
+                boundPreview?.setSurfaceProvider(provider)
+            }
+        }
+    }
 
     @Volatile
     var currentSpeedKmh: Int = 0
@@ -78,6 +90,11 @@ class AiCameraEngine(
                 val provider: ProcessCameraProvider = future.get()
                 cameraProvider = provider
 
+                val preview = Preview.Builder().build().apply {
+                    setSurfaceProvider(previewSurfaceProvider)
+                }
+                boundPreview = preview
+
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
@@ -90,6 +107,7 @@ class AiCameraEngine(
                 provider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
                     analysis
                 )
             }.onFailure {
@@ -102,6 +120,8 @@ class AiCameraEngine(
     fun stop() {
         if (!isRunning.compareAndSet(true, false)) return
         mainHandler.post {
+            runCatching { boundPreview?.setSurfaceProvider(null) }
+            boundPreview = null
             runCatching { cameraProvider?.unbindAll() }
             cameraProvider = null
         }

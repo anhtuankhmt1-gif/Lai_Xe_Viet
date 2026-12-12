@@ -985,8 +985,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     onDispose {}
                 } else {
                 val handler = Handler(Looper.getMainLooper())
-                @Volatile var disposed = false
-                @Volatile var sttBusy = false
+                val disposed = java.util.concurrent.atomic.AtomicBoolean(false)
+                val sttBusy = java.util.concurrent.atomic.AtomicBoolean(false)
                 val recognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
                 val listenIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -1030,7 +1030,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 // Tiền xử lý bằng AudioRecord im lặng 100%, chỉ bật SpeechRecognizer khi có giọng nói thật
                 var vadThread: Thread? = null
                 fun startSilentVad() {
-                    if (disposed || sttBusy) return
+                    if (disposed.get() || sttBusy.get()) return
                     vadThread = Thread {
                         val rate = 16000
                         val minBuf = AudioRecord.getMinBufferSize(
@@ -1047,13 +1047,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 AudioFormat.ENCODING_PCM_16BIT,
                                 minBuf
                             )
-                        }.getOrNull() ?: return@Thread
+                        }.getOrNull()
+                        if (rec != null) {
                         val buf = ShortArray(minBuf / 2)
                         var hitFrames = 0
                         runCatching {
-                            if (rec.state != AudioRecord.STATE_INITIALIZED) return@runCatching
+                            if (rec.state == AudioRecord.STATE_INITIALIZED) {
                             rec.startRecording()
-                            while (!disposed && !sttBusy) {
+                            while (!disposed.get() && !sttBusy.get()) {
                                 if (tts?.isSpeaking == true || isVoiceModalActive) {
                                     hitFrames = 0
                                     Thread.sleep(250L)
@@ -1070,7 +1071,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     if (rms > 650.0) {
                                         hitFrames++
                                         if (hitFrames >= 2) {
-                                            sttBusy = true
+                                            sttBusy.set(true)
                                             break
                                         }
                                     } else {
@@ -1078,17 +1079,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     }
                                 }
                             }
+                            }
                         }
                         runCatching { rec.stop() }
                         runCatching { rec.release() }
-                        if (!disposed && sttBusy) {
+                        }
+                        if (!disposed.get() && sttBusy.get()) {
                             handler.post {
-                                if (!disposed) {
+                                if (!disposed.get()) {
                                     muteWakeBeep()
                                     runCatching { recognizer.startListening(listenIntent) }
                                     handler.postDelayed({ restoreWakeBeep() }, 900L)
                                 } else {
-                                    sttBusy = false
+                                    sttBusy.set(false)
                                 }
                             }
                         }
@@ -1096,10 +1099,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
 
                 fun scheduleVadRestart(delayMs: Long = 500L) {
-                    if (disposed) return
+                    if (disposed.get()) return
                     handler.postDelayed({
-                        if (!disposed) {
-                            sttBusy = false
+                        if (!disposed.get()) {
+                            sttBusy.set(false)
                             startSilentVad()
                         }
                     }, delayMs)
@@ -1116,7 +1119,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         handleAiCommandText(afterRaw)
                     } else {
                         aiReplyBanner = "🎙️ Trợ lý AI đang nghe lệnh..."
-                        handler.postDelayed({ if (!disposed) startVoiceRecognition() }, 120L)
+                        handler.postDelayed({ if (!disposed.get()) startVoiceRecognition() }, 120L)
                     }
                     return true
                 }
@@ -1163,7 +1166,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 })
                 startSilentVad()
                 onDispose {
-                    disposed = true
+                    disposed.set(true)
                     handler.removeCallbacksAndMessages(null)
                     restoreWakeBeep()
                     runCatching { vadThread?.interrupt() }
@@ -1548,21 +1551,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 spokenExitTimes.clear()
             }
 
-            LaunchedEffect(cameraAlerts, audioMode, isNavigating, isSimulating, speedKmh) {
+            LaunchedEffect(allConeAlerts, audioMode, isNavigating, isSimulating, speedKmh, settings.alertSpeedSigns) {
+                // Cảnh báo bằng giọng nói hoạt động cả khi ĐANG DẪN ĐƯỜNG lẫn LÁI XE TỰ DO (không dẫn đường)
                 val isActiveDrive = isNavigating || isSimulating || speedKmh >= 5
                 if (!isActiveDrive) return@LaunchedEffect
                 val nowMs = System.currentTimeMillis()
-                val camFirst = cameraAlerts.firstOrNull {
-                    it.point.category != SafetyCategory.BIEN_BAO &&
-                        it.distanceMeters in 45..650 &&
-                        nowMs - (spokenAlertTimes[it.point.id] ?: 0L) > 300_000L
+                val firstAlert = allConeAlerts.firstOrNull { alert ->
+                    val cat = alert.point.category
+                    val allowedByType = if (cat == SafetyCategory.BIEN_BAO) settings.alertSpeedSigns else true
+                    val maxDist = if (cat == SafetyCategory.BIEN_BAO) 450 else 650
+                    allowedByType &&
+                        alert.distanceMeters in 45..maxDist &&
+                        nowMs - (spokenAlertTimes[alert.point.id] ?: 0L) > 120_000L
                 }
-                if (camFirst != null) {
-                    spokenAlertTimes[camFirst.point.id] = nowMs
-                    val msg = buildConciseVoiceAlert(camFirst.point)
+                if (firstAlert != null) {
+                    spokenAlertTimes[firstAlert.point.id] = nowMs
+                    val msg = buildConciseVoiceAlert(firstAlert.point, firstAlert.distanceMeters)
                     if (msg != null) {
-                        activeSpokenAlertPoint = camFirst.point
-                        speakIfAllowed(msg, isAlert = true, utteranceId = "cam_near")
+                        activeSpokenAlertPoint = firstAlert.point
+                        speakIfAllowed(msg, isAlert = true, utteranceId = "alert_${firstAlert.point.id}")
                     }
                 }
             }
@@ -2492,6 +2499,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             LaunchedEffect(activeRoute, isNavigating) {
                 spokenTurnKeys.clear()
             }
+            fun formatTurnForSpeech(raw: String): String {
+                return raw
+                    .replace(Regex("\\bQL\\.?\\s*(\\d+)", RegexOption.IGNORE_CASE), "Quốc lộ $1")
+                    .replace(Regex("\\bĐT\\.?\\s*(\\d+)", RegexOption.IGNORE_CASE), "Tỉnh lộ $1")
+                    .replace(Regex("\\bTL\\.?\\s*(\\d+)", RegexOption.IGNORE_CASE), "Tỉnh lộ $1")
+                    .replace(Regex("\\bCT\\.?\\s*(\\d+)", RegexOption.IGNORE_CASE), "Cao tốc $1")
+                    .replace("TP.", "Thành phố ")
+                    .replace("km/h", "ki lô mét trên giờ")
+                    .trim()
+            }
+
             LaunchedEffect(isNavigating, activeRoute, currentStepIndex, nextManeuverDistMeters, turnText, settings.turnAnnounceMeters) {
                 if (!isNavigating || activeRoute == null || nextManeuverDistMeters < 0) {
                     return@LaunchedEffect
@@ -2499,23 +2517,41 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val nearTrigger = settings.turnAnnounceMeters.coerceAtLeast(85)
                 val bucket = when {
                     nextManeuverDistMeters <= nearTrigger -> "now"
-                    nextManeuverDistMeters in (nearTrigger + 1)..260 -> "near"
-                    nextManeuverDistMeters >= 400 -> "far"
+                    nextManeuverDistMeters in (nearTrigger + 1)..280 -> "near"
+                    nextManeuverDistMeters in 420..850 -> "far"
                     else -> ""
                 }
                 if (bucket.isNotEmpty()) {
                     val key = "${currentStepIndex}_$bucket"
                     if (spokenTurnKeys.add(key)) {
+                        val spokenTurn = formatTurnForSpeech(turnText)
+                        val followStep = activeRoute?.steps?.getOrNull(currentStepIndex + 1)
+                        val laneHint = currentStep?.lanes?.firstOrNull { it.valid }?.indications?.firstOrNull()?.let { ind ->
+                            when {
+                                "right" in ind -> " Chú ý đi vào làn bên phải."
+                                "left" in ind -> " Chú ý đi vào làn bên trái."
+                                else -> ""
+                            }
+                        }.orEmpty()
                         val spoken = when (bucket) {
-                            "now" -> if (nextManeuverDistMeters > 25) "Sắp tới, $turnText" else turnText
-                            "near" -> "Còn $nextManeuverDistMeters mét, $turnText"
+                            "now" -> {
+                                val base = if (nextManeuverDistMeters > 25) "Sắp tới, $spokenTurn" else "Bây giờ, $spokenTurn"
+                                val followHint = if (followStep != null && followStep.distanceMeters in 20..180) {
+                                    ", sau đó ${formatTurnForSpeech(followStep.instruction)}"
+                                } else ""
+                                "$base$followHint"
+                            }
+                            "near" -> {
+                                val rounded = ((nextManeuverDistMeters + 25) / 50) * 50
+                                "Còn $rounded mét nữa, $spokenTurn.$laneHint"
+                            }
                             else -> {
                                 val distSay = if (nextManeuverDistMeters >= 1000) {
                                     String.format("%.1f ki lô mét", nextManeuverDistMeters / 1000.0)
                                 } else {
-                                    "${(nextManeuverDistMeters / 100) * 100} mét"
+                                    "${((nextManeuverDistMeters + 50) / 100) * 100} mét"
                                 }
-                                "Đi tiếp $distSay, sau đó $turnText"
+                                "Đi tiếp $distSay, chuẩn bị $spokenTurn"
                             }
                         }
                         speakIfAllowed(spoken, isAlert = false, utteranceId = "turn_$key")
@@ -3620,6 +3656,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                             openDriveBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                         },
+                        onBindCameraPreview = { provider -> aiCameraEngineRef.value?.attachPreviewSurfaceProvider(provider) },
                         onToggleCameraAi = {
                             lastScreenTouchMs = System.currentTimeMillis()
                             if (!settings.cameraAiEnabled) {
@@ -3654,23 +3691,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun buildConciseVoiceAlert(pt: SafetyPoint): String? {
+    private fun buildConciseVoiceAlert(pt: SafetyPoint, distanceMeters: Int = 0): String? {
         val t = pt.title.lowercase()
+        val distPrefix = if (distanceMeters >= 120) {
+            val rounded = ((distanceMeters + 25) / 50) * 50
+            "Phía trước $rounded mét có "
+        } else {
+            "Sắp tới "
+        }
         return when (pt.category) {
-            SafetyCategory.CAMERA_PHAT_NGUOI -> "Gần đến camera phạt nguội"
-            SafetyCategory.CAMERA_GIAO_THONG -> "Gần đến camera giao thông"
-            SafetyCategory.CAMERA_TOC_DO -> "Gần đến camera tốc độ"
-            SafetyCategory.CAMERA_DEN_DO -> "Gần đến camera đèn đỏ"
+            SafetyCategory.CAMERA_PHAT_NGUOI -> "${distPrefix}camera phạt nguội"
+            SafetyCategory.CAMERA_GIAO_THONG -> "${distPrefix}camera giao thông"
+            SafetyCategory.CAMERA_TOC_DO -> if (pt.speedLimitKmh in 20..120) {
+                "${distPrefix}camera tốc độ ${pt.speedLimitKmh} ki lô mét trên giờ"
+            } else "${distPrefix}camera tốc độ"
+            SafetyCategory.CAMERA_DEN_DO -> "${distPrefix}camera đèn đỏ"
             SafetyCategory.BIEN_BAO -> when {
                 "hết" in t && "dân cư" in t -> "Sắp hết khu dân cư"
-                "dân cư" in t -> "Gần đến khu dân cư"
-                "cấm vượt" in t -> "Gần đến biển cấm vượt"
-                "cấm quay" in t -> "Gần đến biển cấm quay đầu"
-                "thu phí" in t -> "Gần đến trạm thu phí"
-                "đường sắt" in t -> "Gần đến giao cắt đường sắt"
-                "hầm" in t -> "Gần đến hầm đường bộ"
-                pt.speedLimitKmh in 20..120 -> "Gần đến biển giới hạn tốc độ ${pt.speedLimitKmh}"
-                else -> "Gần đến biển cảnh báo giao thông"
+                "hết" in t && "giới hạn" in t -> "Sắp hết đoạn giới hạn tốc độ"
+                "dân cư" in t -> "${distPrefix}khu dân cư"
+                "cấm vượt" in t -> "${distPrefix}biển cấm vượt"
+                "cấm quay" in t -> "${distPrefix}biển cấm quay đầu"
+                "thu phí" in t -> "${distPrefix}trạm thu phí"
+                "đường sắt" in t -> "${distPrefix}giao cắt đường sắt"
+                "hầm" in t -> "${distPrefix}hầm đường bộ"
+                pt.speedLimitKmh in 20..120 -> "${distPrefix}biển giới hạn tốc độ ${pt.speedLimitKmh}"
+                else -> null
             }
         }
     }

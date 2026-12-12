@@ -1,6 +1,10 @@
 package vn.laixeviet.nav.ui
 
+import androidx.camera.core.Preview
+import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -217,6 +221,7 @@ class CockpitCallbacks(
     val onOpenAiOverlay: () -> Unit = {},
     val onCloseAiOverlay: () -> Unit = {},
     val onToggleCameraAi: () -> Unit = {},
+    val onBindCameraPreview: (Preview.SurfaceProvider?) -> Unit = {},
     val onToggleWakeWord: () -> Unit = {},
     val onRefreshGps: () -> Unit = {},
     val onTapGpsRefreshAndLearn: () -> Unit = {},
@@ -800,6 +805,29 @@ private fun CockpitTopHud(
                     }
 
                 }
+                val activeSteps = activeRoute?.steps.orEmpty()
+                val curIdx = if (state.currentStep != null) activeSteps.indexOf(state.currentStep) else -1
+                val nextAfterStep = if (curIdx >= 0) activeSteps.getOrNull(curIdx + 1) else null
+                if (nextAfterStep != null && nextAfterStep.distanceMeters in 15..600) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0x88022C22), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Sau đó (${nextAfterStep.distanceMeters}m):", color = Color(0xFF6EE7B7), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            nextAfterStep.instruction,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 if (state.estimatedTollVnd > 0) {
                     Text(
                         "🚧 Phí BOT dự kiến: ~${formatTollVnd(state.estimatedTollVnd)} (${state.estimatedTollCount} trạm · Nhóm ${state.settings.vehicleTollGroup})",
@@ -809,6 +837,56 @@ private fun CockpitTopHud(
                     )
                 }
 
+            }
+        } else {
+            val freeDriveAlert = state.upcomingSpeedSign ?: state.cameraAlerts.firstOrNull()
+            if (freeDriveAlert != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xEE0F172A), RoundedCornerShape(14.dp))
+                        .border(1.2.dp, Color(0xFFF59E0B), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        if (freeDriveAlert.point.category == SafetyCategory.BIEN_BAO) "🛑" else "📷",
+                        fontSize = 18.sp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            freeDriveAlert.point.title,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "Cảnh báo phía trước · Cách ${freeDriveAlert.distanceMeters} m",
+                            color = Color(0xFFFDE68A),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (freeDriveAlert.point.speedLimitKmh in 20..120) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .background(Color.White, CircleShape)
+                                .border(3.dp, Color(0xFFEF4444), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "${freeDriveAlert.point.speedLimitKmh}",
+                                color = Color.Black,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1075,7 +1153,9 @@ private fun CockpitTopHud(
                 }
             }
         }
-        if (state.settings.cameraAiEnabled && state.aiCameraStatus.statusLabel.isNotBlank()) {
+        if (state.settings.cameraAiEnabled) {
+            var showCamPreview by remember(state.settings.cameraAiEnabled) { mutableStateOf(true) }
+            var expandCamPreview by remember { mutableStateOf(false) }
             val pillBorder = when (state.aiCameraStatus.phase) {
                 AiLearningPhase.LEARNED -> Color(0xFF10B981)
                 AiLearningPhase.LEARNING -> Color(0xFFFBBF24)
@@ -1087,24 +1167,102 @@ private fun CockpitTopHud(
                 else -> "●"
             }
             Row(
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .background(Color(0xE60F172A), RoundedCornerShape(14.dp))
-                    .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
-                    .clickable { cb.onToggleCameraAi() }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                modifier = Modifier.align(Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(dotChar, color = pillBorder, fontSize = 10.sp, fontWeight = FontWeight.Black)
-                Text(
-                    state.aiCameraStatus.statusLabel,
-                    color = Color.White,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xE60F172A), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
+                        .clickable { showCamPreview = !showCamPreview }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        if (showCamPreview) "👁️ Ẩn cam" else "📷 Xem cam",
+                        color = Color(0xFFBAE6FD),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (state.aiCameraStatus.statusLabel.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .background(Color(0xE60F172A), RoundedCornerShape(14.dp))
+                            .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
+                            .clickable { cb.onToggleCameraAi() }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(dotChar, color = pillBorder, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text(
+                            state.aiCameraStatus.statusLabel,
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            if (showCamPreview) {
+                val previewW = if (expandCamPreview) 240.dp else 164.dp
+                val previewH = if (expandCamPreview) 168.dp else 112.dp
+                DisposableEffect(Unit) {
+                    onDispose { cb.onBindCameraPreview(null) }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .size(previewW, previewH)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF020617))
+                        .border(1.5.dp, pillBorder, RoundedCornerShape(14.dp))
+                        .clickable { expandCamPreview = !expandCamPreview }
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PreviewView(ctx).apply {
+                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                scaleType = PreviewView.ScaleType.FILL_CENTER
+                            }.also { pv ->
+                                cb.onBindCameraPreview(pv.surfaceProvider)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Đường căn góc camera sau
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        drawLine(
+                            color = Color(0x8838BDF8),
+                            start = Offset(cx - 18f, cy),
+                            end = Offset(cx + 18f, cy),
+                            strokeWidth = 2f
+                        )
+                        drawLine(
+                            color = Color(0x8838BDF8),
+                            start = Offset(cx, cy - 18f),
+                            end = Offset(cx, cy + 18f),
+                            strokeWidth = 2f
+                        )
+                    }
+                    Text(
+                        if (expandCamPreview) "🎯 Chạm để thu nhỏ" else "🎯 Căn góc · Chạm phóng to",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color(0x99000000))
+                            .padding(vertical = 3.dp),
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }
