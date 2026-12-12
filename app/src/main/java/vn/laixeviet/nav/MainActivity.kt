@@ -2476,8 +2476,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 if (spd > 0) speedLimit = spd
                             },
                             onDetectedRoadName = { road ->
-                                if (currentRoadName.isBlank() || currentRoadName.startsWith("Đang")) {
-                                    currentRoadName = road
+                                if (liveLocationLabel.isNullOrBlank() || liveLocationLabel?.startsWith("Đang") == true) {
+                                    liveLocationLabel = road
                                 }
                             }
                         )
