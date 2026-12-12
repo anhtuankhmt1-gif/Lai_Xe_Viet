@@ -37,20 +37,27 @@ object ForwardConeEngine {
     fun scan(
         carLat: Double,
         carLon: Double,
-        carBearing: Double,
+        carBearingDeg: Double,
+        speedKmh: Int,
         points: List<SafetyPoint>,
-        maxRangeMeters: Double = 1500.0
+        routeCoords: List<Pair<Double, Double>> = emptyList()
     ): List<ConeAlert> {
+        val maxRangeMeters = ttcRangeMeters(speedKmh)
         return points.mapNotNull { pt ->
             val dist = RoutingClient.haversineMeters(carLat, carLon, pt.lat, pt.lon)
             if (dist > maxRangeMeters) return@mapNotNull null
 
-            val bearingToPt = RoutingClient.bearingDegrees(carLat, carLon, pt.lat, pt.lon)
-            val relAngle = abs(normalizeAngleDiff(carBearing, bearingToPt))
+            if (routeCoords.size >= 2) {
+                val distToRoute = minDistanceToPolylineMeters(pt.lat, pt.lon, routeCoords)
+                if (distToRoute > 85.0 && dist > 220.0) return@mapNotNull null
+            }
+
+            val bearingToPt = RoutingClient.bearingBetween(carLat, carLon, pt.lat, pt.lon)
+            val relAngle = abs(normalizeAngleDiff(carBearingDeg, bearingToPt))
             if (relAngle > 45.0 && dist > 80.0) return@mapNotNull null
 
             if (pt.bearingDeg != 0.0) {
-                val dirDiff = abs(normalizeAngleDiff(carBearing, pt.bearingDeg))
+                val dirDiff = abs(normalizeAngleDiff(carBearingDeg, pt.bearingDeg))
                 if (dirDiff > 70.0) return@mapNotNull null
             }
             ConeAlert(pt, dist.roundToInt())

@@ -312,6 +312,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var targetGpsLon by remember { mutableDoubleStateOf(defaultLon) }
             var targetGpsBearing by remember { mutableDoubleStateOf(0.0) }
             var lastGpsFixMs by remember { mutableLongStateOf(0L) }
+            var lastAutoOfflineMs by remember { mutableLongStateOf(0L) }
+            var lastAutoOfflineLat by remember { mutableDoubleStateOf(0.0) }
+            var lastAutoOfflineLon by remember { mutableDoubleStateOf(0.0) }
             var lastMovingSpeedKmh by remember { mutableIntStateOf(0) }
             var imuHeadingDeg by remember { mutableFloatStateOf(-1f) }
             var isGpsSignalLost by remember { mutableStateOf(false) }
@@ -1735,7 +1738,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (lastGpsFixMs > 0L && elapsed > 12_000L) {
                         if (!isGpsSignalLost) {
                             isGpsSignalLost = true
-                            aiReplyBanner = "📡 Mất tín hiệu GPS! Đang chờ định vị lại..."
+                            val movedFromLastAuto = RoutingClient.haversineMeters(lastAutoOfflineLat, lastAutoOfflineLon, carLat, carLon)
+                            if (nowMs - lastAutoOfflineMs > 10 * 60_000L || movedFromLastAuto > 8000.0) {
+                                lastAutoOfflineMs = nowMs
+                                lastAutoOfflineLat = carLat
+                                lastAutoOfflineLon = carLon
+                                aiReplyBanner = "📡 Mất GPS — đang tự động tải bản đồ quanh xe..."
+                                startOfflineDownload(
+                                    name = "Tự động quanh xe (${String.format("%.2f, %.2f", carLat, carLon)})",
+                                    minLat = carLat - 0.14, minLon = carLon - 0.14,
+                                    maxLat = carLat + 0.14, maxLon = carLon + 0.14,
+                                    minZoom = 10.0, maxZoom = 15.0
+                                )
+                            } else {
+                                aiReplyBanner = "📡 Mất tín hiệu GPS! Đang chờ định vị lại..."
+                            }
                         }
                     }
                 }
