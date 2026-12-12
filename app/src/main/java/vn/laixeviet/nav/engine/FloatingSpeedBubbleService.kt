@@ -220,9 +220,9 @@ class FloatingSpeedBubbleService : Service() {
 
         val d = resources.displayMetrics.density
         val pillBg = GradientDrawable().apply {
-            setColor(Color.TRANSPARENT)
+            setColor(Color.parseColor("#E00F172A"))
             cornerRadius = 31 * d
-            setStroke((1.5f * d).toInt(), Color.parseColor("#8838BDF8"))
+            setStroke((1.5f * d).toInt(), Color.parseColor("#AA38BDF8"))
         }
 
         val root = LinearLayout(this).apply {

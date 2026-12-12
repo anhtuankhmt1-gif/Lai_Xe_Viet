@@ -295,6 +295,7 @@ fun CockpitOverlay(
     var aiBtnOffsetX by remember { mutableFloatStateOf(0f) }
     var aiBtnOffsetY by remember { mutableFloatStateOf(0f) }
     var showSimSlider by remember(state.isSimulating) { mutableStateOf(false) }
+    var showLearnHistorySheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(searchInputText, showSearchSheet) {
         val q = searchInputText.trim()
@@ -313,7 +314,7 @@ fun CockpitOverlay(
         return
     }
 
-    val anyModalOpen = state.isAiVoiceOverlayOpen || showSearchSheet || showReportSheet || showRouteDetailsSheet || showSettingsSheet || showMapStylePicker || showLiveCamSheet
+    val anyModalOpen = state.isAiVoiceOverlayOpen || showSearchSheet || showReportSheet || showLearnHistorySheet || showRouteDetailsSheet || showSettingsSheet || showMapStylePicker || showLiveCamSheet
 
     Box(
         modifier = modifier
@@ -568,7 +569,36 @@ fun CockpitOverlay(
                         cb.onLearnSafetyPointAt(title, cat, spd, useMapCenter)
                     },
                     onClearLearnedPoints = cb.onClearLearnedPoints,
+                    onOpenLearnHistory = {
+                        showReportSheet = false
+                        showLearnHistorySheet = true
+                    },
                     onClose = { showReportSheet = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                )
+            }
+        }
+
+        if (showLearnHistorySheet) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showLearnHistorySheet = false }
+            ) {
+                LearnHistorySheet(
+                    learnedPoints = state.learnedPoints,
+                    onUpdateLearnedPoint = cb.onUpdateLearnedPoint,
+                    onDeleteLearnedPoint = cb.onDeleteLearnedPoint,
+                    onClearLearnedPoints = cb.onClearLearnedPoints,
+                    onClose = { showLearnHistorySheet = false },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .clickable(
@@ -630,6 +660,7 @@ fun CockpitOverlay(
                 SettingsModalSheet(
                     state = state,
                     cb = cb,
+                    onOpenLearnHistory = { showLearnHistorySheet = true },
                     activeSettingsTab = activeSettingsTab,
                     onSelectTab = { tab ->
                         activeSettingsTab = tab
@@ -2227,6 +2258,7 @@ private fun IncidentReportSheet(
     onReportIncident: (String, String, Boolean) -> Unit,
     onLearnSafetyPoint: (String, SafetyCategory, Int, Boolean) -> Unit,
     onClearLearnedPoints: () -> Unit,
+    onOpenLearnHistory: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2408,15 +2440,256 @@ private fun IncidentReportSheet(
             }
         }
 
-        if (learnedCount > 0) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(Color(0xFF1E1B4B), RoundedCornerShape(8.dp))
+                    .border(1.dp, Color(0xFF6366F1), RoundedCornerShape(8.dp))
+                    .clickable { onOpenLearnHistory() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
                 Text(
-                    "🗑️ Xóa dữ liệu AI đã học ($learnedCount)",
+                    "🧠 Xem lịch sử AI học ($learnedCount)",
+                    color = Color(0xFFA5B4FC),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (learnedCount > 0) {
+                Text(
+                    "🗑️ Xóa ($learnedCount)",
                     color = Color(0xFFF87171),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { onClearLearnedPoints() }.padding(4.dp)
+                    modifier = Modifier.clickable {
+                        onClearLearnedPoints()
+                        onClose()
+                    }.padding(4.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LearnHistorySheet(
+    learnedPoints: List<SafetyPoint>,
+    onUpdateLearnedPoint: (String, String, SafetyCategory, Int) -> Unit,
+    onDeleteLearnedPoint: (String) -> Unit,
+    onClearLearnedPoints: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var learnFilter by remember { mutableStateOf("ALL") }
+    var editingPointId by remember { mutableStateOf<String?>(null) }
+    var editTitle by remember { mutableStateOf("") }
+    var editSpeed by remember { mutableStateOf(50) }
+    var editCategory by remember { mutableStateOf(SafetyCategory.BIEN_BAO) }
+
+    val autoCount = remember(learnedPoints) { learnedPoints.count { it.learnSource == "AI_AUTO" } }
+    val manualCount = learnedPoints.size - autoCount
+    val filteredLearned = remember(learnedPoints, learnFilter) {
+        when (learnFilter) {
+            "AI_AUTO" -> learnedPoints.filter { it.learnSource == "AI_AUTO" }
+            "MANUAL" -> learnedPoints.filter { it.learnSource != "AI_AUTO" }
+            else -> learnedPoints
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 520.dp)
+            .background(Color(0xFA0F172A), RoundedCornerShape(20.dp))
+            .border(1.dp, Color(0xFF6366F1), RoundedCornerShape(20.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("🧠 Lịch sử AI đã học (${learnedPoints.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("🤖 Tự học: $autoCount · ✋ Thủ công: $manualCount", color = Color(0xFF94A3B8), fontSize = 10.5.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (learnedPoints.isNotEmpty()) {
+                    Text(
+                        "Xóa hết",
+                        color = Color(0xFFFCA5A5),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onClearLearnedPoints() }.padding(4.dp)
+                    )
+                }
+                Text(
+                    "Đóng",
+                    color = Color(0xFF38BDF8),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onClose() }.padding(4.dp)
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ALL" to "Tất cả (${learnedPoints.size})", "AI_AUTO" to "🤖 Tự học ($autoCount)", "MANUAL" to "✋ Thủ công ($manualCount)").forEach { (k, lbl) ->
+                val active = learnFilter == k
+                Box(
+                    modifier = Modifier
+                        .background(if (active) Color(0xFF0284C7) else Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                        .border(1.dp, if (active) Color(0xFF7DD3FC) else Color(0xFF334155), RoundedCornerShape(8.dp))
+                        .clickable { learnFilter = k }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Text(lbl, color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (filteredLearned.isEmpty()) {
+            Text(
+                "Chưa có dữ liệu học ở mục này. Chạm biểu tượng GPS, bật Camera AI (📷) hoặc báo cáo thủ công (!) để AI ghi nhớ.",
+                color = Color(0xFF94A3B8),
+                fontSize = 11.5.sp,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(filteredLearned, key = { it.id }) { pt ->
+                    if (editingPointId == pt.id) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                                .border(1.dp, Color(0xFF38BDF8), RoundedCornerShape(10.dp))
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = editTitle,
+                                onValueChange = { editTitle = it },
+                                label = { Text("Tên điểm / biển báo", fontSize = 11.sp) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color(0xFF38BDF8),
+                                    unfocusedBorderColor = Color(0xFF475569)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(30, 40, 50, 60, 70, 80, 90, 100, 120).forEach { spd ->
+                                    Box(
+                                        modifier = Modifier
+                                            .background(if (editSpeed == spd) Color(0xFF0284C7) else Color(0xFF0F172A), RoundedCornerShape(6.dp))
+                                            .clickable { editSpeed = spd }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) { Text("$spd", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .background(Color(0xFF059669), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onUpdateLearnedPoint(pt.id, editTitle, editCategory, editSpeed)
+                                            editingPointId = null
+                                        }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("✓ Lưu", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .background(Color(0xFF334155), RoundedCornerShape(8.dp))
+                                        .clickable { editingPointId = null }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("Hủy", color = Color.White, fontSize = 11.sp) }
+                            }
+                        }
+                    } else {
+                        val isAutoAi = pt.learnSource == "AI_AUTO"
+                        val srcBadge = if (isAutoAi) "🤖 AI tự học" else "✋ Thủ công"
+                        val srcColor = if (isAutoAi) Color(0xFF38BDF8) else Color(0xFFFBBF24)
+                        val catLabel = ForwardConeEngine.speedCategoryLabel(pt.category)
+                        val timeStr = if (pt.learnedAtMs > 0L) {
+                            SimpleDateFormat("HH:mm dd/MM", Locale.getDefault()).format(Date(pt.learnedAtMs))
+                        } else ""
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(pt.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "$srcBadge · $catLabel" + (if (pt.speedLimitKmh > 0) " · ${pt.speedLimitKmh} km/h" else ""),
+                                    color = srcColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "📍 ${pt.address.ifBlank { "Đang cập nhật địa chỉ" }}",
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "🌐 ${String.format(Locale.US, "%.5f, %.5f", pt.lat, pt.lon)}${if (timeStr.isNotEmpty()) " · $timeStr" else ""}",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 9.5.sp
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "Sửa",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .background(Color(0xFF0F172A), RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            editingPointId = pt.id
+                                            editTitle = pt.title
+                                            editSpeed = if (pt.speedLimitKmh in 20..120) pt.speedLimitKmh else 50
+                                            editCategory = pt.category
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                                Text(
+                                    "Xóa",
+                                    color = Color(0xFFFCA5A5),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .background(Color(0xFF0F172A), RoundedCornerShape(6.dp))
+                                        .clickable { onDeleteLearnedPoint(pt.id) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2610,6 +2883,7 @@ private fun RouteDetailsSheet(
 private fun SettingsModalSheet(
     state: CockpitUiState,
     cb: CockpitCallbacks,
+    onOpenLearnHistory: () -> Unit = {},
     activeSettingsTab: SettingsTab,
     onSelectTab: (SettingsTab) -> Unit,
     onClose: () -> Unit,
@@ -3024,6 +3298,26 @@ private fun SettingsModalSheet(
                 SettingsTab.NAV -> SettingsNavTabContent(state = state, cb = cb)
 
                 SettingsTab.AI_GPS -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E1B4B), RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0xFF6366F1), RoundedCornerShape(10.dp))
+                            .clickable {
+                                onClose()
+                                onOpenLearnHistory()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        val autoC = state.learnedPoints.count { it.learnSource == "AI_AUTO" }
+                        val manC = state.learnedPoints.size - autoC
+                        Text(
+                            "🧠 Xem lịch sử AI đã học (${state.learnedPoints.size}) · 🤖 $autoC · ✋ $manC",
+                            color = Color(0xFFE0E7FF),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     SettingsSwitchRow("📷 Camera AI tự học đường (0 MB video)", settings.cameraAiEnabled) {
                         cb.onToggleCameraAi()
                     }
