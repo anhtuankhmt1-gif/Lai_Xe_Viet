@@ -11,27 +11,44 @@ object LearnedSafetyStore {
     fun loadAll(context: Context): List<SafetyPoint> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_POINTS, null) ?: return emptyList()
+        return parseJsonArray(raw)
+    }
+
+    fun exportJsonString(context: Context): String {
+        val points = loadAll(context)
+        val root = JSONObject().apply {
+            put("app", "LaiXeViet")
+            put("version", 2)
+            put("exportedAtMs", System.currentTimeMillis())
+            put("points", toJsonArray(points))
+        }
+        return root.toString(2)
+    }
+
+    fun importJsonString(context: Context, rawJson: String): Int {
         return runCatching {
-            val arr = JSONArray(raw)
-            val list = mutableListOf<SafetyPoint>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val catName = o.optString("category", SafetyCategory.BIEN_BAO.name)
-                val cat = runCatching { SafetyCategory.valueOf(catName) }.getOrDefault(SafetyCategory.BIEN_BAO)
-                list.add(
-                    SafetyPoint(
-                        id = o.getString("id"),
-                        title = o.getString("title"),
-                        lat = o.getDouble("lat"),
-                        lon = o.getDouble("lon"),
-                        bearingDeg = o.optDouble("bearing", 0.0),
-                        speedLimitKmh = o.optInt("speedLimitKmh", 50),
-                        category = cat
-                    )
-                )
+            val trimmed = rawJson.trim()
+            val incoming = if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                parseJsonArray(obj.optJSONArray("points")?.toString() ?: "[]")
+            } else {
+                parseJsonArray(trimmed)
             }
-            list
-        }.getOrDefault(emptyList())
+            if (incoming.isEmpty()) return 0
+            val existing = loadAll(context).toMutableList()
+            var added = 0
+            for (pt in incoming) {
+                val dup = existing.any {
+                    it.id == pt.id || (RoutingClient.haversineMeters(it.lat, it.lon, pt.lat, pt.lon) < 80.0 && it.category == pt.category)
+                }
+                if (!dup) {
+                    existing.add(0, pt)
+                    added++
+                }
+            }
+            saveList(context, existing.take(500))
+            added
+        }.getOrDefault(0)
     }
 
     fun learnPoint(
@@ -41,12 +58,15 @@ object LearnedSafetyStore {
         lon: Double,
         bearing: Double,
         speedLimitKmh: Int,
-        category: SafetyCategory
+        category: SafetyCategory,
+        learnSource: String = "MANUAL",
+        address: String = ""
     ): SafetyPoint {
         val existing = loadAll(context).toMutableList()
         val nearIdx = existing.indexOfFirst {
             RoutingClient.haversineMeters(it.lat, it.lon, lat, lon) < 120.0 && it.category == category
         }
+        val cleanAddr = address.trim()
         val point = SafetyPoint(
             id = if (nearIdx >= 0) existing[nearIdx].id else "ai_learned_${System.currentTimeMillis()}",
             title = title,
@@ -54,14 +74,17 @@ object LearnedSafetyStore {
             lon = lon,
             bearingDeg = bearing,
             speedLimitKmh = speedLimitKmh,
-            category = category
+            category = category,
+            learnSource = learnSource,
+            address = cleanAddr.ifBlank { if (nearIdx >= 0) existing[nearIdx].address else "" },
+            learnedAtMs = System.currentTimeMillis()
         )
         if (nearIdx >= 0) {
             existing[nearIdx] = point
         } else {
             existing.add(0, point)
         }
-        saveList(context, existing.take(300))
+        saveList(context, existing.take(500))
         return point
     }
 
@@ -69,7 +92,7 @@ object LearnedSafetyStore {
         val existing = loadAll(context).toMutableList()
         if (existing.any { it.id == point.id }) return
         existing.add(0, point)
-        saveList(context, existing.take(400))
+        saveList(context, existing.take(500))
     }
 
     fun updatePoint(
@@ -104,7 +127,34 @@ object LearnedSafetyStore {
             .apply()
     }
 
-    private fun saveList(context: Context, points: List<SafetyPoint>) {
+    private fun parseJsonArray(raw: String): List<SafetyPoint> {
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<SafetyPoint>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val catName = o.optString("category", SafetyCategory.BIEN_BAO.name)
+                val cat = runCatching { SafetyCategory.valueOf(catName) }.getOrDefault(SafetyCategory.BIEN_BAO)
+                list.add(
+                    SafetyPoint(
+                        id = o.getString("id"),
+                        title = o.getString("title"),
+                        lat = o.getDouble("lat"),
+                        lon = o.getDouble("lon"),
+                        bearingDeg = o.optDouble("bearing", 0.0),
+                        speedLimitKmh = o.optInt("speedLimitKmh", 50),
+                        category = cat,
+                        learnSource = o.optString("learnSource", "MANUAL"),
+                        address = o.optString("address", ""),
+                        learnedAtMs = o.optLong("learnedAtMs", 0L)
+                    )
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    private fun toJsonArray(points: List<SafetyPoint>): JSONArray {
         val arr = JSONArray()
         points.forEach { p ->
             arr.put(
@@ -116,12 +166,19 @@ object LearnedSafetyStore {
                     put("bearing", p.bearingDeg)
                     put("speedLimitKmh", p.speedLimitKmh)
                     put("category", p.category.name)
+                    put("learnSource", p.learnSource)
+                    put("address", p.address)
+                    put("learnedAtMs", p.learnedAtMs)
                 }
             )
         }
+        return arr
+    }
+
+    private fun saveList(context: Context, points: List<SafetyPoint>) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_POINTS, arr.toString())
+            .putString(KEY_POINTS, toJsonArray(points).toString())
             .apply()
     }
 }

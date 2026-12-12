@@ -213,7 +213,10 @@ class CockpitCallbacks(
     val onVoteSafetyPoint: (String, Boolean, Int) -> Unit = { _, _, _ -> },
     val onOpenAiOverlay: () -> Unit = {},
     val onCloseAiOverlay: () -> Unit = {},
-    val onToggleCameraAi: () -> Unit = {}
+    val onToggleCameraAi: () -> Unit = {},
+    val onToggleWakeWord: () -> Unit = {},
+    val onBackupToGoogleDrive: () -> Unit = {},
+    val onImportFromGoogleDrive: () -> Unit = {}
 )
 
 data class LiveTrafficCamera(
@@ -2190,7 +2193,7 @@ private fun IncidentReportSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("⚠️ Báo cáo & AI Học Biển Báo", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("⚠️ Báo cáo & Học Thủ Công", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text("Đóng", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { onClose() }.padding(4.dp))
         }
@@ -2201,7 +2204,7 @@ private fun IncidentReportSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("🧠 AI học biển chuẩn (đã học $learnedCount):", color = Color(0xFFA5B4FC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("✋ Học thủ công (báo cáo biển chuẩn · $learnedCount):", color = Color(0xFFFBBF24), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Row(
                 modifier = Modifier
                     .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
@@ -2674,13 +2677,21 @@ private fun SettingsModalSheet(
                         var editSpeed by remember { mutableStateOf(50) }
                         var editCategory by remember { mutableStateOf(SafetyCategory.BIEN_BAO) }
 
+                        var learnFilter by remember { mutableStateOf("ALL") }
+                        val filteredLearned = remember(state.learnedPoints, learnFilter) {
+                            when (learnFilter) {
+                                "AI_AUTO" -> state.learnedPoints.filter { it.learnSource == "AI_AUTO" }
+                                "MANUAL" -> state.learnedPoints.filter { it.learnSource != "AI_AUTO" }
+                                else -> state.learnedPoints
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "🧠 Danh sách biển báo AI đã học (${state.learnedPoints.size})",
+                                "🧠 Lịch sử AI đã học (${state.learnedPoints.size})",
                                 color = Color(0xFFA5B4FC),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
@@ -2695,14 +2706,28 @@ private fun SettingsModalSheet(
                                 )
                             }
                         }
-                        if (state.learnedPoints.isEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("ALL" to "Tất cả", "AI_AUTO" to "🤖 AI tự học", "MANUAL" to "✋ Thủ công").forEach { (k, lbl) ->
+                                val active = learnFilter == k
+                                Box(
+                                    modifier = Modifier
+                                        .background(if (active) Color(0xFF0284C7) else Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                                        .border(1.dp, if (active) Color(0xFF7DD3FC) else Color(0xFF334155), RoundedCornerShape(8.dp))
+                                        .clickable { learnFilter = k }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(lbl, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        if (filteredLearned.isEmpty()) {
                             Text(
-                                "Chưa có biển báo nào được học. Nhấn nút cảnh báo (!) khi gặp biển mới để AI học.",
+                                "Chưa có dữ liệu học ở mục này. Bật Camera AI (📷) để tự học hoặc báo cáo thủ công (!).",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 11.sp
                             )
                         } else {
-                            state.learnedPoints.take(30).forEach { pt ->
+                            filteredLearned.take(30).forEach { pt ->
                                 if (editingPointId == pt.id) {
                                     Column(
                                         modifier = Modifier
@@ -2786,15 +2811,23 @@ private fun SettingsModalSheet(
                                         }
                                     }
                                 } else {
+                                    val isAutoAi = pt.learnSource == "AI_AUTO"
+                                    val srcBadge = if (isAutoAi) "🤖 AI tự học" else "✋ Học thủ công"
+                                    val srcColor = if (isAutoAi) Color(0xFF38BDF8) else Color(0xFFFBBF24)
+                                    val catLabel = ForwardConeEngine.speedCategoryLabel(pt.category)
+                                    val timeStr = if (pt.learnedAtMs > 0L) {
+                                        SimpleDateFormat("HH:mm dd/MM", Locale.getDefault()).format(Date(pt.learnedAtMs))
+                                    } else ""
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                                            .clickable { cb.onFocusSafetyPoint(pt) }
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 pt.title,
                                                 color = Color.White,
@@ -2804,9 +2837,22 @@ private fun SettingsModalSheet(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                "${if (pt.speedLimitKmh > 0) "${pt.speedLimitKmh} km/h · " else ""}${String.format("%.4f, %.4f", pt.lat, pt.lon)}",
+                                                "$srcBadge · $catLabel${if (pt.speedLimitKmh > 0) " (${pt.speedLimitKmh} km/h)" else ""}",
+                                                color = srcColor,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "📍 Địa chỉ: ${pt.address.ifBlank { "Chưa rõ tên đường" }}",
+                                                color = Color(0xFFCBD5E1),
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "🌐 Vị trí: ${String.format("%.5f, %.5f", pt.lat, pt.lon)}${if (timeStr.isNotEmpty()) " · $timeStr" else ""}",
                                                 color = Color(0xFF94A3B8),
-                                                fontSize = 10.sp
+                                                fontSize = 9.5.sp
                                             )
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2875,7 +2921,48 @@ private fun SettingsModalSheet(
                         )
                     }
                     SettingsSwitchRow("🎙️ Đánh thức AI bằng khẩu lệnh", settings.wakeWordEnabled) {
-                        cb.onUpdateSettings(settings.copy(wakeWordEnabled = !settings.wakeWordEnabled))
+                        cb.onToggleWakeWord()
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("☁️ Lưu trữ & Tự học từ Google Drive cá nhân", color = Color(0xFF7DD3FC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (settings.googleDriveBackupUri.isNotBlank()) "✓ Đã liên kết tệp Google Drive cá nhân"
+                            else "Chưa liên kết tệp Google Drive. Chọn lưu để AI tự động học lại & đồng bộ dữ liệu.",
+                            color = if (settings.googleDriveBackupUri.isNotBlank()) Color(0xFF34D399) else Color(0xFF94A3B8),
+                            fontSize = 10.5.sp
+                        )
+                        SettingsSwitchRow("Tự động đồng bộ khi AI học điểm mới", settings.autoSyncGoogleDrive) {
+                            cb.onUpdateSettings(settings.copy(autoSyncGoogleDrive = !settings.autoSyncGoogleDrive))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(Color(0xFF0284C7), RoundedCornerShape(8.dp))
+                                    .clickable { cb.onBackupToGoogleDrive() }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("📤 Lưu lên Drive", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(Color(0xFF059669), RoundedCornerShape(8.dp))
+                                    .clickable { cb.onImportFromGoogleDrive() }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("📥 Nạp từ Drive", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                     if (settings.wakeWordEnabled) {
                         Column(

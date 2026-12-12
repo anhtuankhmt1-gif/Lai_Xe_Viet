@@ -115,7 +115,9 @@ data class AppSettings(
     val isConvoyEnabled: Boolean = false,
     val cameraAiEnabled: Boolean = false,
     val cameraAiAutoDim: Boolean = true,
-    val cameraAiSaveCrops: Boolean = false
+    val cameraAiSaveCrops: Boolean = false,
+    val googleDriveBackupUri: String = "",
+    val autoSyncGoogleDrive: Boolean = false
 )
 
 object SettingsStore {
@@ -163,7 +165,7 @@ object SettingsStore {
             gpsSpeedOffsetKmh = p.getInt("gpsSpeedOffsetKmh", def.gpsSpeedOffsetKmh),
             saveTripHistory = p.getBoolean("saveTripHistory", def.saveTripHistory),
             showFloatingAiBubble = p.getBoolean("showFloatingAiBubble", def.showFloatingAiBubble),
-            wakeWordEnabled = false,
+            wakeWordEnabled = p.getBoolean("wakeWordEnabled", def.wakeWordEnabled),
             wakeWordPhrase = p.getString("wakeWordPhrase", def.wakeWordPhrase) ?: def.wakeWordPhrase,
             geminiApiKey = p.getString("geminiApiKey", def.geminiApiKey) ?: def.geminiApiKey,
             goongApiKey = p.getString("goongApiKey", def.goongApiKey) ?: def.goongApiKey,
@@ -176,7 +178,9 @@ object SettingsStore {
             isConvoyEnabled = p.getBoolean("isConvoyEnabled", def.isConvoyEnabled),
             cameraAiEnabled = p.getBoolean("cameraAiEnabled", def.cameraAiEnabled),
             cameraAiAutoDim = p.getBoolean("cameraAiAutoDim", def.cameraAiAutoDim),
-            cameraAiSaveCrops = p.getBoolean("cameraAiSaveCrops", def.cameraAiSaveCrops)
+            cameraAiSaveCrops = p.getBoolean("cameraAiSaveCrops", def.cameraAiSaveCrops),
+            googleDriveBackupUri = p.getString("googleDriveBackupUri", def.googleDriveBackupUri) ?: def.googleDriveBackupUri,
+            autoSyncGoogleDrive = p.getBoolean("autoSyncGoogleDrive", def.autoSyncGoogleDrive)
         )
         val voice = enumValueOrDefault(p.getString("voiceProfile", null), VoiceProfile.NU_CHUAN)
         return settings to voice
@@ -236,6 +240,8 @@ object SettingsStore {
             putBoolean("cameraAiEnabled", settings.cameraAiEnabled)
             putBoolean("cameraAiAutoDim", settings.cameraAiAutoDim)
             putBoolean("cameraAiSaveCrops", settings.cameraAiSaveCrops)
+            putString("googleDriveBackupUri", settings.googleDriveBackupUri)
+            putBoolean("autoSyncGoogleDrive", settings.autoSyncGoogleDrive)
             putString("voiceProfile", voiceProfile.name)
             apply()
         }

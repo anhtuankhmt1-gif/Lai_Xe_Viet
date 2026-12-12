@@ -216,6 +216,34 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         return super.dispatchTouchEvent(ev)
     }
 
+    private var onDriveCreateCallback: ((Uri?) -> Unit)? = null
+    private var onDriveOpenCallback: ((Uri?) -> Unit)? = null
+    private val createDriveBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        onDriveCreateCallback?.invoke(uri)
+        onDriveCreateCallback = null
+    }
+    private val openDriveBackupLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        onDriveOpenCallback?.invoke(uri)
+        onDriveOpenCallback = null
+    }
+
+    private fun syncLearnedToDriveBackground(uriStr: String) {
+        if (uriStr.isBlank()) return
+        Thread {
+            runCatching {
+                val uri = Uri.parse(uriStr)
+                contentResolver.openOutputStream(uri, "wt")?.use { os ->
+                    os.write(LearnedSafetyStore.exportJsonString(this@MainActivity).toByteArray(Charsets.UTF_8))
+                    os.flush()
+                }
+            }
+        }.start()
+    }
+
     private val voiceLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -920,10 +948,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             DisposableEffect(settings.wakeWordEnabled, settings.wakeWordPhrase, hasAudioPerm) {
-                // Đã tắt chế độ luôn lắng nghe nền của AI để tránh tiếng bíp micro lặp lại
-                val alwaysListenEnabled = false
                 val wakeNorm = normalizeVi(settings.wakeWordPhrase)
-                if (!alwaysListenEnabled || !settings.wakeWordEnabled || !hasAudioPerm || wakeNorm.isBlank() ||
+                if (!settings.wakeWordEnabled || !hasAudioPerm || wakeNorm.isBlank() ||
                     !SpeechRecognizer.isRecognitionAvailable(this@MainActivity)
                 ) {
                     onDispose {}
@@ -2468,12 +2494,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     carLon,
                                     carBearing,
                                     spd,
-                                    cat
+                                    cat,
+                                    learnSource = "AI_AUTO",
+                                    address = currentRoadName
                                 )
                                 val refreshed = LearnedSafetyStore.loadAll(this@MainActivity)
                                 learnedPoints = refreshed
                                 safetyPoints = (baseSafetyPoints + refreshed).distinctBy { it.id }
                                 if (spd > 0) speedLimit = spd
+                                if (settings.autoSyncGoogleDrive) {
+                                    syncLearnedToDriveBackground(settings.googleDriveBackupUri)
+                                }
                             },
                             onDetectedRoadName = { road ->
                                 if (liveLocationLabel.isNullOrBlank() || liveLocationLabel?.startsWith("Đang") == true) {
@@ -2924,9 +2955,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 lon = smoothLon,
                                 bearing = carBearing,
                                 speedLimitKmh = speedLimitKmh,
-                                category = category
+                                category = category,
+                                learnSource = "MANUAL",
+                                address = currentRoadName
                             )
                             learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                            if (settings.autoSyncGoogleDrive) {
+                                syncLearnedToDriveBackground(settings.googleDriveBackupUri)
+                            }
                             safetyPoints = (safetyPoints + learned).distinctBy { it.id }
                             aiReplyBanner = "🧠 AI đã học & cập nhật: $title (${speedLimitKmh} km/h)"
                             speakIfAllowed("AI đã học $title tại vị trí này", false, "ai_learn")
@@ -3055,6 +3091,78 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 isRouteOverview = false
                                 syncCarAndCamera(carLat, carLon, carBearing, true)
                             }
+                        },
+                        onToggleWakeWord = {
+                            if (!settings.wakeWordEnabled) {
+                                val audioOk = ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (audioOk) {
+                                    val updated = settings.copy(wakeWordEnabled = true)
+                                    settings = updated
+                                    SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                    aiReplyBanner = "🎙️ Đã bật đánh thức AI: \"${updated.wakeWordPhrase}\""
+                                } else {
+                                    onPermissionGrantedCallback = {
+                                        val updated = settings.copy(wakeWordEnabled = true)
+                                        settings = updated
+                                        SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                        aiReplyBanner = "🎙️ Đã bật đánh thức AI: \"${updated.wakeWordPhrase}\""
+                                    }
+                                    permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                                }
+                            } else {
+                                val updated = settings.copy(wakeWordEnabled = false)
+                                settings = updated
+                                SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                aiReplyBanner = "🎙️ Đã tắt đánh thức AI bằng khẩu lệnh"
+                            }
+                        },
+                        onBackupToGoogleDrive = {
+                            onDriveCreateCallback = { uri ->
+                                if (uri != null) {
+                                    runCatching {
+                                        contentResolver.takePersistableUriPermission(
+                                            uri,
+                                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                        )
+                                    }
+                                    val updated = settings.copy(
+                                        googleDriveBackupUri = uri.toString(),
+                                        autoSyncGoogleDrive = true
+                                    )
+                                    settings = updated
+                                    SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                    syncLearnedToDriveBackground(uri.toString())
+                                    aiReplyBanner = "☁️ Đã lưu dữ liệu AI (${learnedPoints.size} điểm) lên Google Drive"
+                                }
+                            }
+                            createDriveBackupLauncher.launch("laixeviet_ai_learned.json")
+                        },
+                        onImportFromGoogleDrive = {
+                            onDriveOpenCallback = { uri ->
+                                if (uri != null) {
+                                    runCatching {
+                                        contentResolver.takePersistableUriPermission(
+                                            uri,
+                                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                        )
+                                    }
+                                    val raw = runCatching {
+                                        contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                                    }.getOrNull().orEmpty()
+                                    val added = LearnedSafetyStore.importJsonString(this@MainActivity, raw)
+                                    val refreshed = LearnedSafetyStore.loadAll(this@MainActivity)
+                                    learnedPoints = refreshed
+                                    safetyPoints = (baseSafetyPoints + refreshed).distinctBy { it.id }
+                                    val updated = settings.copy(googleDriveBackupUri = uri.toString())
+                                    settings = updated
+                                    SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                    aiReplyBanner = "📥 Đã nạp +$added điểm AI tự học từ Google Drive"
+                                }
+                            }
+                            openDriveBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                         },
                         onToggleCameraAi = {
                             lastScreenTouchMs = System.currentTimeMillis()

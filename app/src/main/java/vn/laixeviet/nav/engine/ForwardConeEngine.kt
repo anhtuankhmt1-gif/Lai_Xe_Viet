@@ -19,7 +19,10 @@ data class SafetyPoint(
     val speedLimitKmh: Int,
     val category: SafetyCategory = SafetyCategory.CAMERA_PHAT_NGUOI,
     val confidence: Int = 1,
-    val expiresAtMs: Long = 0L
+    val expiresAtMs: Long = 0L,
+    val learnSource: String = "MANUAL",
+    val address: String = "",
+    val learnedAtMs: Long = 0L
 )
 
 data class ConeAlert(val point: SafetyPoint, val distanceMeters: Int)
@@ -34,69 +37,68 @@ object ForwardConeEngine {
     fun scan(
         carLat: Double,
         carLon: Double,
-        carBearingDeg: Double,
-        speedKmh: Int,
+        carBearing: Double,
         points: List<SafetyPoint>,
-        routeCoords: List<Pair<Double, Double>> = emptyList()
+        maxRangeMeters: Double = 1500.0
     ): List<ConeAlert> {
-        val maxDist = ttcRangeMeters(speedKmh)
-        val nowMs = System.currentTimeMillis()
         return points.mapNotNull { pt ->
-            if (pt.confidence <= 0) return@mapNotNull null
-            if (pt.expiresAtMs in 1..nowMs) return@mapNotNull null
-            val dist = haversineMeters(carLat, carLon, pt.lat, pt.lon)
-            if (dist > maxDist) return@mapNotNull null
-            val bearingToPt = bearingDegrees(carLat, carLon, pt.lat, pt.lon)
-            val diffToPt = angleDiff(carBearingDeg, bearingToPt)
-            val onActiveRoute = routeCoords.isNotEmpty() && isNearRoute(pt.lat, pt.lon, routeCoords, 80.0)
-            if (routeCoords.isNotEmpty() && pt.category == SafetyCategory.BIEN_BAO && !onActiveRoute) {
-                return@mapNotNull null
-            }
+            val dist = RoutingClient.haversineMeters(carLat, carLon, pt.lat, pt.lon)
+            if (dist > maxRangeMeters) return@mapNotNull null
 
-            val sameDir = pt.bearingDeg == 0.0 ||
-                angleDiff(carBearingDeg, pt.bearingDeg) <= if (onActiveRoute) 95.0 else 75.0
-            if (!sameDir) return@mapNotNull null
+            val bearingToPt = RoutingClient.bearingDegrees(carLat, carLon, pt.lat, pt.lon)
+            val relAngle = abs(normalizeAngleDiff(carBearing, bearingToPt))
+            if (relAngle > 45.0 && dist > 80.0) return@mapNotNull null
 
-            val inCone = if (onActiveRoute) {
-                diffToPt <= 95.0 || dist <= 90.0
-            } else {
-                diffToPt <= 65.0 || dist <= 60.0
+            if (pt.bearingDeg != 0.0) {
+                val dirDiff = abs(normalizeAngleDiff(carBearing, pt.bearingDeg))
+                if (dirDiff > 70.0) return@mapNotNull null
             }
-            if (inCone) ConeAlert(pt, dist.roundToInt()) else null
-        }.sortedBy { it.distanceMeters }.take(6)
+            ConeAlert(pt, dist.roundToInt())
+        }.sortedBy { it.distanceMeters }
     }
 
-    private fun isNearRoute(
-        lat: Double,
-        lon: Double,
-        coords: List<Pair<Double, Double>>,
-        maxMeters: Double
-    ): Boolean {
-        for (pt in coords) {
-            if (abs(pt.first - lat) > 0.015 || abs(pt.second - lon) > 0.015) continue
-            if (haversineMeters(lat, lon, pt.first, pt.second) <= maxMeters) return true
+    fun speedCategoryLabel(cat: SafetyCategory): String = when (cat) {
+        SafetyCategory.CAMERA_PHAT_NGUOI -> "Camera phạt nguội"
+        SafetyCategory.CAMERA_TOC_DO -> "Camera bắn tốc độ"
+        SafetyCategory.CAMERA_DEN_DO -> "Camera vượt đèn đỏ"
+        SafetyCategory.CAMERA_GIAO_THONG -> "Camera giao thông"
+        SafetyCategory.BIEN_BAO -> "Biển báo tốc độ"
+    }
+
+    fun normalizeAngleDiff(a: Double, b: Double): Double {
+        var diff = (b - a + 540.0) % 360.0 - 180.0
+        if (diff < -180.0) diff += 360.0
+        return diff
+    }
+
+    fun minDistanceToPolylineMeters(lat: Double, lon: Double, poly: List<Pair<Double, Double>>): Double {
+        if (poly.isEmpty()) return Double.MAX_VALUE
+        if (poly.size == 1) return RoutingClient.haversineMeters(lat, lon, poly[0].first, poly[0].second)
+        var best = Double.MAX_VALUE
+        for (i in 0 until poly.size - 1) {
+            val a = poly[i]
+            val b = poly[i + 1]
+            val d = pointToSegmentMeters(lat, lon, a.first, a.second, b.first, b.second)
+            if (d < best) best = d
         }
-        return false
+        return best
     }
 
-    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6371000.0
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2).pow(2) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
-        return 2 * r * atan2(sqrt(a), sqrt(1 - a))
-    }
-
-    private fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val y = sin(Math.toRadians(lon2 - lon1)) * cos(Math.toRadians(lat2))
-        val x = cos(Math.toRadians(lat1)) * sin(Math.toRadians(lat2)) -
-            sin(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * cos(Math.toRadians(lon2 - lon1))
-        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
-    }
-
-    private fun angleDiff(a: Double, b: Double): Double {
-        val d = abs(a - b) % 360.0
-        return if (d > 180.0) 360.0 - d else d
+    private fun pointToSegmentMeters(
+        pLat: Double, pLon: Double,
+        aLat: Double, aLon: Double,
+        bLat: Double, bLon: Double
+    ): Double {
+        val latScale = 111320.0
+        val lonScale = 111320.0 * cos(Math.toRadians((aLat + bLat) * 0.5))
+        val ax = 0.0; val ay = 0.0
+        val bx = (bLon - aLon) * lonScale; val by = (bLat - aLat) * latScale
+        val px = (pLon - aLon) * lonScale; val py = (pLat - aLat) * latScale
+        val abx = bx - ax; val aby = by - ay
+        val len2 = abx * abx + aby * aby
+        if (len2 < 1e-6) return hypot(px, py)
+        val t = ((px * abx + py * aby) / len2).coerceIn(0.0, 1.0)
+        val cx = ax + t * abx; val cy = ay + t * aby
+        return hypot(px - cx, py - cy)
     }
 }
