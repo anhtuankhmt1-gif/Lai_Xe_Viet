@@ -558,7 +558,9 @@ object RoutingClient {
         if (goongApiKey.isNotBlank()) {
             val goongResults = searchGoongPlaces(q, nearLat, nearLon, goongApiKey)
             if (goongResults.isNotEmpty()) {
-                val merged = (goongResults + localMatches).distinctBy { "${it.name}|${(it.lat * 1000).toInt()}" }
+                val merged = (goongResults + localMatches)
+                    .distinctBy { "${it.name}|${(it.lat * 1000).toInt()}" }
+                    .sortedBy { haversineMeters(nearLat, nearLon, it.lat, it.lon) }
                 searchCache[cacheKey] = merged
                 return@withContext merged
             }
@@ -599,21 +601,14 @@ object RoutingClient {
             return out
         }
         val qCore = stripAdminPrefix(qNorm)
-        val localSet = localMatches.map { it.name }.toSet()
-        val ranked = (localMatches + onlineResults)
+        val ranked = (onlineResults + localMatches)
             .distinctBy { "${stripAccents(it.name)}_${(it.lat * 100).toInt()}_${(it.lon * 100).toInt()}" }
             .sortedBy { place ->
                 val pNorm = stripAccents(place.name)
                 val pCore = stripAdminPrefix(pNorm).substringBefore(" (").trim()
-                val matchBonus = when {
-                    pCore == qCore || pNorm == qNorm -> -1000.0
-                    pCore.startsWith(qCore) || pNorm.startsWith(qNorm) -> -450.0
-                    pCore.contains(qCore) || pNorm.contains(qNorm) -> -150.0
-                    else -> 0.0
-                }
-                val catalogBonus = if (place.name in localSet) -200.0 else 0.0
+                val exactTieBreakKm = if (pCore == qCore || pNorm == qNorm) -3.0 else 0.0
                 val distKm = haversineMeters(nearLat, nearLon, place.lat, place.lon) / 1000.0
-                matchBonus + catalogBonus + (distKm.coerceAtMost(800.0) * 0.05)
+                distKm + exactTieBreakKm
             }
             .take(12)
         if (ranked.isNotEmpty()) {

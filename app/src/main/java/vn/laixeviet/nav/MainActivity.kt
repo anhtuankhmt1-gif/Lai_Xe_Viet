@@ -870,8 +870,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
 
             DisposableEffect(settings.wakeWordEnabled, settings.wakeWordPhrase, hasAudioPerm) {
+                // Đã tắt chế độ luôn lắng nghe nền của AI để tránh tiếng bíp micro lặp lại
+                val alwaysListenEnabled = false
                 val wakeNorm = normalizeVi(settings.wakeWordPhrase)
-                if (!settings.wakeWordEnabled || !hasAudioPerm || wakeNorm.isBlank() ||
+                if (!alwaysListenEnabled || !settings.wakeWordEnabled || !hasAudioPerm || wakeNorm.isBlank() ||
                     !SpeechRecognizer.isRecognitionAvailable(this@MainActivity)
                 ) {
                     onDispose {}
@@ -1139,6 +1141,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val currentStep = activeRoute?.steps?.getOrNull(currentStepIndex.coerceIn(0, (activeRoute?.steps?.lastIndex ?: 0).coerceAtLeast(0)))
             var liveLocationLabel by remember { mutableStateOf<String?>(null) }
             var focusedSafetyPoint by remember { mutableStateOf<SafetyPoint?>(null) }
+            var gpsSignalBars by remember { mutableIntStateOf(0) }
+            var gpsAccuracyMeters by remember { mutableIntStateOf(-1) }
             val currentRoadName = liveLocationLabel?.takeIf { it.isNotBlank() }
                 ?: liveRoadInfo?.roadName?.takeIf { it != "Đường bộ Việt Nam" }
                 ?: currentStep?.roadName?.takeIf { it != "Đường phía trước" && it != "Đường bộ Việt Nam" }
@@ -1369,6 +1373,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         return
                     }
                     lastGpsFixMs = System.currentTimeMillis()
+                    gpsAccuracyMeters = if (loc.hasAccuracy()) loc.accuracy.toInt() else -1
+                    gpsSignalBars = when {
+                        !loc.hasAccuracy() -> 2
+                        loc.accuracy <= 8f -> 4
+                        loc.accuracy <= 18f -> 3
+                        loc.accuracy <= 35f -> 2
+                        else -> 1
+                    }
+                    FloatingBubbleState.gpsSignalBars = gpsSignalBars
                     if (isGpsSignalLost) {
                         isGpsSignalLost = false
                         if (aiReplyBanner?.contains("Mất tín hiệu GPS") == true) {
@@ -1416,6 +1429,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     override fun onLocationAvailability(availability: LocationAvailability) {
                         if (!isSimulating && hasLoc && !availability.isLocationAvailable) {
                             isGpsSignalLost = true
+                            gpsSignalBars = 0
+                            FloatingBubbleState.gpsSignalBars = 0
                             aiReplyBanner = "📡 Mất tín hiệu GPS! Đang chờ định vị lại..."
                         }
                     }
@@ -2425,6 +2440,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         estimatedTollVnd = estTollVnd,
                         nextManeuverDistanceMeters = nextManeuverDistMeters,
                         currentStep = currentStep,
+                        gpsSignalBars = gpsSignalBars,
+                        gpsAccuracyMeters = gpsAccuracyMeters,
                         isAiVoiceOverlayOpen = isAiVoiceOverlayOpen,
                         isAiListening = isAiListening,
                         aiListeningPartial = aiListeningPartial

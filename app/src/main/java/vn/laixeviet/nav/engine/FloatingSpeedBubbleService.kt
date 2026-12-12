@@ -40,6 +40,7 @@ object FloatingBubbleState {
     @Volatile var alertLine: String = "An toàn"
     @Volatile var isOverSpeed: Boolean = false
     @Volatile var isAppForeground: Boolean = false
+    @Volatile var gpsSignalBars: Int = 0
 }
 
 class FloatingSpeedBubbleService : Service() {
@@ -48,6 +49,7 @@ class FloatingSpeedBubbleService : Service() {
     private var speedView: TextView? = null
     private var limitView: TextView? = null
     private var alertView: TextView? = null
+    private var gpsView: TextView? = null
     private var fusedClient: FusedLocationProviderClient? = null
     private var locCallback: LocationCallback? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -62,6 +64,21 @@ class FloatingSpeedBubbleService : Service() {
             )
             limitView?.text = "${FloatingBubbleState.speedLimitKmh}"
             alertView?.text = FloatingBubbleState.alertLine
+            val bars = FloatingBubbleState.gpsSignalBars.coerceIn(0, 4)
+            gpsView?.text = when (bars) {
+                4 -> "🛰️ ▂▄▆█"
+                3 -> "🛰️ ▂▄▆░"
+                2 -> "🛰️ ▂▄░░"
+                1 -> "🛰️ ▂░░░"
+                else -> "🛰️ Mất GPS"
+            }
+            gpsView?.setTextColor(
+                when {
+                    bars >= 3 -> Color.parseColor("#34D399")
+                    bars == 2 -> Color.parseColor("#FBBF24")
+                    else -> Color.parseColor("#F87171")
+                }
+            )
             handler.postDelayed(this, 350L)
         }
     }
@@ -133,6 +150,13 @@ class FloatingSpeedBubbleService : Service() {
             val cb = object : LocationCallback() {
                 override fun onLocationResult(res: LocationResult) {
                     val loc = res.lastLocation ?: return
+                    FloatingBubbleState.gpsSignalBars = when {
+                        !loc.hasAccuracy() -> 2
+                        loc.accuracy <= 8f -> 4
+                        loc.accuracy <= 18f -> 3
+                        loc.accuracy <= 35f -> 2
+                        else -> 1
+                    }
                     if (loc.hasSpeed()) {
                         val kmh = (loc.speed * 3.6f).toInt()
                         FloatingBubbleState.speedKmh = kmh
@@ -209,7 +233,7 @@ class FloatingSpeedBubbleService : Service() {
             setIncludeFontPadding(false)
         }
         val gpsBadge = TextView(this).apply {
-            text = "🛰️ GPS"
+            text = "🛰️ ▂▄▆█"
             textSize = 8.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#34D399"))
@@ -217,7 +241,7 @@ class FloatingSpeedBubbleService : Service() {
             gravity = Gravity.CENTER
             setIncludeFontPadding(false)
             setPadding(0, (1 * d).toInt(), 0, 0)
-        }
+        }.also { gpsView = it }
         speedCol.addView(speedView)
         speedCol.addView(unitView)
         speedCol.addView(gpsBadge)

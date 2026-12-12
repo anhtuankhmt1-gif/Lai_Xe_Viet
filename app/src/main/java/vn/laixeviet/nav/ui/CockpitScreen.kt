@@ -149,6 +149,8 @@ data class CockpitUiState(
     val estimatedTollCount: Int = 0,
     val estimatedTollVnd: Int = 0,
     val nextManeuverDistanceMeters: Int = -1,
+    val gpsSignalBars: Int = 0,
+    val gpsAccuracyMeters: Int = -1,
     val isAiVoiceOverlayOpen: Boolean = false,
     val isAiListening: Boolean = false,
     val aiListeningPartial: String = "",
@@ -897,11 +899,47 @@ private fun CockpitTopHud(
                 }
             }
 
-            // Cụm nút nhanh đồng bộ 40.dp (Âm thanh & Cập nhật)
+            // Cụm nút nhanh đồng bộ 40.dp (Sóng GPS, Cập nhật & Âm thanh)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val gBars = if (state.isSimulating) 4 else state.gpsSignalBars.coerceIn(0, 4)
+                val gColor = when {
+                    gBars >= 3 -> Color(0xFF34D399)
+                    gBars == 2 -> Color(0xFFFBBF24)
+                    else -> Color(0xFFF87171)
+                }
+                Row(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .background(Color(0xF00F172A), RoundedCornerShape(20.dp))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("🛰️", fontSize = 12.sp)
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        listOf(5.dp, 8.dp, 11.dp, 14.dp).forEachIndexed { idx, hDp ->
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(hDp)
+                                    .background(
+                                        if (idx < gBars) gColor else Color(0xFF475569),
+                                        RoundedCornerShape(1.5.dp)
+                                    )
+                            )
+                        }
+                    }
+                    if (!state.isSimulating && state.gpsAccuracyMeters in 1..150) {
+                        Text("${state.gpsAccuracyMeters}m", color = gColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
                 val rel = state.latestRelease
                 if ((rel != null && rel.hasUpdate) || state.isDownloadingUpdate) {
                     Box(
@@ -1706,17 +1744,7 @@ private fun AiVoiceBarOverlay(
                             onCheckedChange = { onUpdateSettings(settings.copy(showFloatingAiBubble = it)) }
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Đánh thức bằng giọng nói", color = Color(0xFF1E293B), fontSize = 14.sp)
-                        Switch(
-                            checked = settings.wakeWordEnabled,
-                            onCheckedChange = { onUpdateSettings(settings.copy(wakeWordEnabled = it)) }
-                        )
-                    }
+                    // Đã tắt tính năng luôn lắng nghe bằng giọng nói
                 }
 
                 // Nhóm 3: Giải trí & Điều hướng mặc định

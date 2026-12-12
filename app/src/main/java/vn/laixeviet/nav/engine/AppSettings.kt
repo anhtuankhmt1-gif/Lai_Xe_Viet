@@ -160,7 +160,7 @@ object SettingsStore {
             gpsSpeedOffsetKmh = p.getInt("gpsSpeedOffsetKmh", def.gpsSpeedOffsetKmh),
             saveTripHistory = p.getBoolean("saveTripHistory", def.saveTripHistory),
             showFloatingAiBubble = p.getBoolean("showFloatingAiBubble", def.showFloatingAiBubble),
-            wakeWordEnabled = p.getBoolean("wakeWordEnabled", def.wakeWordEnabled),
+            wakeWordEnabled = false,
             wakeWordPhrase = p.getString("wakeWordPhrase", def.wakeWordPhrase) ?: def.wakeWordPhrase,
             geminiApiKey = p.getString("geminiApiKey", def.geminiApiKey) ?: def.geminiApiKey,
             goongApiKey = p.getString("goongApiKey", def.goongApiKey) ?: def.goongApiKey,
