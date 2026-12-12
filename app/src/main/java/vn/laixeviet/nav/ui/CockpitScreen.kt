@@ -201,6 +201,7 @@ class CockpitCallbacks(
     val onBottomBarTopY: (Float) -> Unit = {},
     val onToggleRouteOverview: () -> Unit = {},
     val onPauseNavigationMode: () -> Unit = {},
+    val onFocusSafetyPoint: (SafetyPoint) -> Unit = {},
     val onResumeNavigationMode: () -> Unit = {},
     val onRouteDetailsVisibilityChanged: (Boolean) -> Unit = {},
     val onEnableSimAutoSpeed: () -> Unit = {},
@@ -854,6 +855,7 @@ private fun CockpitTopHud(
                     topAlerts.forEach { al ->
                         val (sKind, sVal) = resolveVietnamSignKind(al.point)
                         Column(
+                            modifier = Modifier.clickable { cb.onFocusSafetyPoint(al.point) },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {

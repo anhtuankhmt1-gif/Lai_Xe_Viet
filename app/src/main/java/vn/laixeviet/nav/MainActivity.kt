@@ -1138,6 +1138,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             val currentStep = activeRoute?.steps?.getOrNull(currentStepIndex.coerceIn(0, (activeRoute?.steps?.lastIndex ?: 0).coerceAtLeast(0)))
             var liveLocationLabel by remember { mutableStateOf<String?>(null) }
+            var focusedSafetyPoint by remember { mutableStateOf<SafetyPoint?>(null) }
             val currentRoadName = liveLocationLabel?.takeIf { it.isNotBlank() }
                 ?: liveRoadInfo?.roadName?.takeIf { it != "Đường bộ Việt Nam" }
                 ?: currentStep?.roadName?.takeIf { it != "Đường phía trước" && it != "Đường bộ Việt Nam" }
@@ -1781,12 +1782,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
             }
 
-            LaunchedEffect(isFollowGps, isNorthUp, isRouteOverview, mapRef) {
+            LaunchedEffect(isFollowGps, isNorthUp, isRouteOverview, carLat, carLon, carBearing, settings.vehicleFreeScale, mapRef) {
                 val useComposeCar = isFollowGps && !isNorthUp && !isRouteOverview
                 mapRef?.getStyle { st ->
                     lastLockPerp = useComposeCar
                     val vis = if (useComposeCar) Property.NONE else Property.VISIBLE
-                    st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(PropertyFactory.visibility(vis))
+                    if (!useComposeCar) {
+                        lastCarGeoLat = carLat
+                        lastCarGeoLon = carLon
+                        lastCarIconRotate = carBearing.toFloat()
+                        val mapCarScale = (58f * resources.displayMetrics.density / 156f) * settings.vehicleFreeScale
+                        st.getSourceAs<GeoJsonSource>("car-source")?.setGeoJson(
+                            buildFeatureCollection(listOf(carLat to carLon))
+                        )
+                        st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(
+                            PropertyFactory.visibility(Property.VISIBLE),
+                            PropertyFactory.iconRotate(carBearing.toFloat()),
+                            PropertyFactory.iconSize(mapCarScale)
+                        )
+                    } else {
+                        st.getLayerAs<SymbolLayer>("car-layer")?.setProperties(PropertyFactory.visibility(vis))
+                    }
                     st.getLayerAs<CircleLayer>("car-halo-layer")?.setProperties(PropertyFactory.visibility(Property.NONE))
                 }
             }
@@ -1819,10 +1835,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (isFollowGps) syncCarAndCamera(carLat, carLon, carBearing, true)
             }
 
-            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, settings, isNavigating, isSimulating, (smoothLat * 1500).toInt(), (smoothLon * 1500).toInt(), speedKmh, mapRef) {
+            LaunchedEffect(routes, selectedRouteIndex, safetyPoints, incidents, pinnedLocation, focusedSafetyPoint, settings, isNavigating, isSimulating, (smoothLat * 1500).toInt(), (smoothLon * 1500).toInt(), speedKmh, mapRef) {
                 mapRef?.getStyle { style ->
+                    val pinPts = buildList {
+                        pinnedLocation?.let { add(it) }
+                        focusedSafetyPoint?.let { add(it.lat to it.lon) }
+                    }
                     style.getSourceAs<GeoJsonSource>("pin-source")?.setGeoJson(
-                        if (pinnedLocation != null) buildFeatureCollection(listOf(pinnedLocation!!)) else emptyFeatureCollection()
+                        if (pinPts.isNotEmpty()) buildFeatureCollection(pinPts) else emptyFeatureCollection()
                     )
 
                     val camPts = enabledSafetyPoints
@@ -1830,6 +1850,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val isMovingOrNav = isNavigating || isSimulating || speedKmh >= 5
                     val nearbyRadiusM = 650.0
                     fun isNearCar(pt: SafetyPoint): Boolean {
+                        if (focusedSafetyPoint?.id == pt.id) return true
                         if (!isMovingOrNav) return false
                         val dist = RoutingClient.haversineMeters(smoothLat, smoothLon, pt.lat, pt.lon)
                         if (dist > nearbyRadiusM) return false
@@ -2236,8 +2257,40 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     val currentRoutes = routes
                                     if (currentRoutes.isNotEmpty()) {
                                         val screenPt = runCatching { map.projection.toScreenLocation(point) }.getOrNull()
+                                        fun distPointToSegPx(px: Float, py: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+                                            val dx = x2 - x1
+                                            val dy = y2 - y1
+                                            val len2 = dx * dx + dy * dy
+                                            val t = if (len2 > 0.0001f) (((px - x1) * dx + (py - y1) * dy) / len2).coerceIn(0f, 1f) else 0f
+                                            val cx = x1 + t * dx
+                                            val cy = y1 + t * dy
+                                            return kotlin.math.hypot((px - cx).toDouble(), (py - cy).toDouble()).toFloat()
+                                        }
+                                        fun routeScreenDistPx(coords: List<Pair<Double, Double>>): Float {
+                                            if (screenPt == null || coords.size < 2) return Float.MAX_VALUE
+                                            val step = maxOf(1, coords.size / 140)
+                                            var prev = runCatching { map.projection.toScreenLocation(LatLng(coords[0].first, coords[0].second)) }.getOrNull() ?: return Float.MAX_VALUE
+                                            var minPx = Float.MAX_VALUE
+                                            var i = step
+                                            while (i < coords.size) {
+                                                val cur = runCatching { map.projection.toScreenLocation(LatLng(coords[i].first, coords[i].second)) }.getOrNull()
+                                                if (cur != null) {
+                                                    val d = distPointToSegPx(screenPt.x, screenPt.y, prev.x, prev.y, cur.x, cur.y)
+                                                    if (d < minPx) minPx = d
+                                                    prev = cur
+                                                }
+                                                i += step
+                                            }
+                                            val last = runCatching { map.projection.toScreenLocation(LatLng(coords.last().first, coords.last().second)) }.getOrNull()
+                                            if (last != null) {
+                                                val d = distPointToSegPx(screenPt.x, screenPt.y, prev.x, prev.y, last.x, last.y)
+                                                if (d < minPx) minPx = d
+                                            }
+                                            return minPx
+                                        }
+
                                         val renderedAltIdx = if (screenPt != null) {
-                                            val box = android.graphics.RectF(screenPt.x - 42f, screenPt.y - 42f, screenPt.x + 42f, screenPt.y + 42f)
+                                            val box = android.graphics.RectF(screenPt.x - 48f * density, screenPt.y - 48f * density, screenPt.x + 48f * density, screenPt.y + 48f * density)
                                             runCatching {
                                                 map.queryRenderedFeatures(box, "alt-route-layer")
                                                     .firstOrNull()
@@ -2246,20 +2299,20 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             }.getOrNull()
                                         } else null
 
-                                        val curZoom = map.cameraPosition.zoom
-                                        val tapThresholdM = maxOf(85.0, 48.0 * Math.pow(2.0, 16.0 - curZoom))
+                                        val altHitPx = 46f * density
                                         var bestAltIdx = renderedAltIdx?.takeIf { it in currentRoutes.indices && it != selectedRouteIndex } ?: -1
-                                        var bestAltDist = if (bestAltIdx >= 0) 0.0 else Double.MAX_VALUE
-                                        var minAnyDist = Double.MAX_VALUE
+                                        var bestAltPx = if (bestAltIdx >= 0) 0f else Float.MAX_VALUE
+                                        var activeRoutePx = Float.MAX_VALUE
                                         currentRoutes.forEachIndexed { idx, r ->
-                                            val d = RoutingClient.minDistanceToRouteSegmentsMeters(point.latitude, point.longitude, r.coordinates)
-                                            if (d < minAnyDist) minAnyDist = d
-                                            if (bestAltIdx < 0 && idx != selectedRouteIndex && d < bestAltDist) {
-                                                bestAltDist = d
+                                            val pxDist = routeScreenDistPx(r.coordinates)
+                                            if (idx == selectedRouteIndex) {
+                                                activeRoutePx = pxDist
+                                            } else if (bestAltIdx < 0 && pxDist < bestAltPx) {
+                                                bestAltPx = pxDist
                                                 bestAltIdx = idx
                                             }
                                         }
-                                        if (bestAltIdx >= 0 && bestAltDist <= tapThresholdM) {
+                                        if (bestAltIdx >= 0 && bestAltPx <= altHitPx) {
                                             selectedRouteIndex = bestAltIdx
                                             simIndex = 0
                                             currentStepIndex = 1
@@ -2271,7 +2324,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             return@addOnMapClickListener true
                                         }
                                         val curRoute = currentRoutes.getOrNull(selectedRouteIndex)
-                                        if (!isNavigating && curRoute != null && minAnyDist > tapThresholdM) {
+                                        if (!isNavigating && curRoute != null && activeRoutePx > 28f * density) {
                                             aiReplyBanner = "⏳ Đang tính tuyến tự chọn qua điểm vừa chạm..."
                                             scope.launch {
                                                 val customRoute = RoutingClient.fetchRoadRouteVia(
@@ -2503,7 +2556,24 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             if (isSimulating) speedKmh = simSpeedKmh
                         },
                         onToggleHud = { isHudMode = !isHudMode },
+                        onFocusSafetyPoint = { pt ->
+                            focusedSafetyPoint = pt
+                            isFollowGps = false
+                            mapRef?.animateCamera(
+                                CameraUpdateFactory.newCameraPosition(
+                                    CameraPosition.Builder()
+                                        .target(LatLng(pt.lat, pt.lon))
+                                        .zoom(17.2)
+                                        .tilt(35.0)
+                                        .build()
+                                ),
+                                500
+                            )
+                            val d = RoutingClient.haversineMeters(carLat, carLon, pt.lat, pt.lon).toInt()
+                            aiReplyBanner = "📍 ${pt.title} (cách xe ${d}m)"
+                        },
                         onToggleFollowGps = {
+                        focusedSafetyPoint = null
                         mapRef?.cancelTransitions()
                         if (isFollowGps) {
                             isFollowGps = false
