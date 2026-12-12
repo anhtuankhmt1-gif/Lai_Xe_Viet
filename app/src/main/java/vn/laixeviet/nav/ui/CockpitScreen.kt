@@ -981,24 +981,7 @@ private fun CockpitTopHud(
                             )
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        listOf(5.dp, 8.dp, 11.dp, 14.dp).forEachIndexed { idx, hDp ->
-                            val active = idx < gBars
-                            val pulseBoost = if (active && ((gpsWavePhase * 4f).toInt() % 4 == idx)) 1.0f else 0.78f
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(hDp)
-                                    .background(
-                                        if (active) gColor.copy(alpha = pulseBoost) else Color(0xFF475569),
-                                        RoundedCornerShape(1.5.dp)
-                                    )
-                            )
-                        }
-                    }
+
                     if (!state.isSimulating && state.gpsAccuracyMeters in 1..150) {
                         Text("${state.gpsAccuracyMeters}m", color = gColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     } else if (!state.isSimulating && gBars == 0) {
@@ -2272,31 +2255,16 @@ private fun IncidentReportSheet(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val accText = if (gpsAccuracyMeters > 0) "±${gpsAccuracyMeters}m" else "Chưa rõ sai số"
-                val srcText = gpsSourceLabel.ifBlank { "GPS" }
-                Text(
-                    "📍 $currentAddress ($srcText · $accText)",
-                    color = if (gpsAccuracyMeters in 1..30) Color(0xFF34D399) else Color(0xFFFBBF24),
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 6.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFF0284C7), RoundedCornerShape(8.dp))
-                        .clickable { onRefreshGps() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text("🎯 Lấy lại GPS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
+            val accText = if (gpsAccuracyMeters > 0) "±${gpsAccuracyMeters}m" else "Chưa rõ sai số"
+            val srcText = gpsSourceLabel.ifBlank { "GPS" }
+            Text(
+                "📍 $currentAddress ($srcText · $accText)",
+                color = if (gpsAccuracyMeters in 1..30) Color(0xFF34D399) else Color(0xFFFBBF24),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
@@ -2329,7 +2297,15 @@ private fun IncidentReportSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("✋ Học thủ công (báo cáo biển chuẩn · $learnedCount):", color = Color(0xFFFBBF24), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                "✋ Học thủ công (biển chuẩn · $learnedCount):",
+                color = Color(0xFFFBBF24),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 6.dp)
+            )
             Row(
                 modifier = Modifier
                     .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
@@ -2342,13 +2318,13 @@ private fun IncidentReportSheet(
                         .background(if (isStartSign) Color(0xFF059669) else Color.Transparent, RoundedCornerShape(8.dp))
                         .clickable { isStartSign = true }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text("▶ Bắt đầu", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("▶ Bắt đầu", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                 Box(
                     modifier = Modifier
                         .background(if (!isStartSign) Color(0xFFDC2626) else Color.Transparent, RoundedCornerShape(8.dp))
                         .clickable { isStartSign = false }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) { Text("⏹ Kết thúc", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("⏹ Kết thúc", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
             }
         }
 
@@ -2797,12 +2773,15 @@ private fun SettingsModalSheet(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        var showLearnHistory by remember { mutableStateOf(false) }
                         var editingPointId by remember { mutableStateOf<String?>(null) }
                         var editTitle by remember { mutableStateOf("") }
                         var editSpeed by remember { mutableStateOf(50) }
                         var editCategory by remember { mutableStateOf(SafetyCategory.BIEN_BAO) }
 
                         var learnFilter by remember { mutableStateOf("ALL") }
+                        val autoCount = remember(state.learnedPoints) { state.learnedPoints.count { it.learnSource == "AI_AUTO" } }
+                        val manualCount = state.learnedPoints.size - autoCount
                         val filteredLearned = remember(state.learnedPoints, learnFilter) {
                             when (learnFilter) {
                                 "AI_AUTO" -> state.learnedPoints.filter { it.learnSource == "AI_AUTO" }
@@ -2811,27 +2790,42 @@ private fun SettingsModalSheet(
                             }
                         }
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showLearnHistory = !showLearnHistory },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "🧠 Lịch sử AI đã học (${state.learnedPoints.size})",
+                                    color = Color(0xFFA5B4FC),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "🤖 Tự học: $autoCount · ✋ Thủ công: $manualCount",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Text(
+                                if (showLearnHistory) "▲ Thu gọn" else "▼ Xem lịch sử",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .background(Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (showLearnHistory) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                "🧠 Lịch sử AI đã học (${state.learnedPoints.size})",
-                                color = Color(0xFFA5B4FC),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (state.learnedPoints.isNotEmpty()) {
-                                Text(
-                                    "Xóa hết",
-                                    color = Color(0xFFFCA5A5),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clickable { cb.onClearLearnedPoints() }.padding(4.dp)
-                                )
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("ALL" to "Tất cả", "AI_AUTO" to "🤖 AI tự học", "MANUAL" to "✋ Thủ công").forEach { (k, lbl) ->
                                 val active = learnFilter == k
                                 Box(
@@ -2843,6 +2837,16 @@ private fun SettingsModalSheet(
                                 ) {
                                     Text(lbl, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
+                            }
+                            }
+                            if (state.learnedPoints.isNotEmpty()) {
+                                Text(
+                                    "Xóa hết",
+                                    color = Color(0xFFFCA5A5),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { cb.onClearLearnedPoints() }.padding(4.dp)
+                                )
                             }
                         }
                         if (filteredLearned.isEmpty()) {
@@ -3011,6 +3015,7 @@ private fun SettingsModalSheet(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -3031,6 +3036,30 @@ private fun SettingsModalSheet(
                     }
                     SettingsSwitchRow("🧠 Khử nhiễu GPS bằng AI (Kalman)", settings.aiGpsDenoise) {
                         cb.onUpdateSettings(settings.copy(aiGpsDenoise = !settings.aiGpsDenoise))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val accText = if (state.gpsAccuracyMeters > 0) "±${state.gpsAccuracyMeters}m" else "Chưa rõ"
+                        val srcText = state.gpsSourceLabel.ifBlank { "Đang dò vệ tinh" }
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("📡 Trạng thái định vị GPS", color = Color(0xFF7DD3FC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("$srcText · Sai số $accText", color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .background(Color(0xFF0284C7), RoundedCornerShape(8.dp))
+                                .clickable { cb.onRefreshGps() }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text("🎯 Lấy lại GPS", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
                     }
                     Column {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

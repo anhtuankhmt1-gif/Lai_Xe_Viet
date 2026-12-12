@@ -988,19 +988,31 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 15000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 12000L)
                 }
 
                 val audioMgr = getSystemService(AUDIO_SERVICE) as? AudioManager
                 var mutedForWake = false
                 var prevNotifVol = 0
                 var prevSysVol = 0
+                var prevRingVol = 0
+                var mutedMusic = false
+                var prevMusicVol = 0
                 fun muteWakeBeep() {
                     if (mutedForWake || audioMgr == null) return
                     runCatching {
                         prevNotifVol = audioMgr.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
                         prevSysVol = audioMgr.getStreamVolume(AudioManager.STREAM_SYSTEM)
+                        prevRingVol = audioMgr.getStreamVolume(AudioManager.STREAM_RING)
                         audioMgr.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0)
                         audioMgr.setStreamVolume(AudioManager.STREAM_SYSTEM, 0, 0)
+                        audioMgr.setStreamVolume(AudioManager.STREAM_RING, 0, 0)
+                        if (!audioMgr.isMusicActive) {
+                            prevMusicVol = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC)
+                            audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+                            mutedMusic = true
+                        }
                         mutedForWake = true
                     }
                 }
@@ -1009,20 +1021,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     runCatching {
                         audioMgr.setStreamVolume(AudioManager.STREAM_NOTIFICATION, prevNotifVol, 0)
                         audioMgr.setStreamVolume(AudioManager.STREAM_SYSTEM, prevSysVol, 0)
+                        audioMgr.setStreamVolume(AudioManager.STREAM_RING, prevRingVol, 0)
+                        if (mutedMusic) {
+                            audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, prevMusicVol, 0)
+                            mutedMusic = false
+                        }
                         mutedForWake = false
                     }
                 }
 
-                fun scheduleRestart(delayMs: Long = 700L) {
+                fun scheduleRestart(delayMs: Long = 800L) {
                     if (disposed) return
                     handler.postDelayed({
                         if (!disposed) {
                             if (tts?.isSpeaking == true || isVoiceModalActive) {
-                                scheduleRestart(900L)
+                                scheduleRestart(1000L)
                             } else {
                                 muteWakeBeep()
                                 runCatching { recognizer.startListening(listenIntent) }
-                                handler.postDelayed({ restoreWakeBeep() }, 450L)
+                                handler.postDelayed({ restoreWakeBeep() }, 1200L)
                             }
                         }
                     }, delayMs)
@@ -1045,21 +1062,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
 
                 recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { restoreWakeBeep() }
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        handler.postDelayed({ restoreWakeBeep() }, 320L)
+                    }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
+                    override fun onEndOfSpeech() {
+                        muteWakeBeep()
+                        handler.postDelayed({ restoreWakeBeep() }, 350L)
+                    }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                     override fun onError(error: Int) {
-                        restoreWakeBeep()
-                        scheduleRestart(900L)
+                        handler.postDelayed({ restoreWakeBeep() }, 350L)
+                        scheduleRestart(1100L)
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
                         val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                         for (item in list) {
                             if (handleWakeSpeech(item)) {
+                                muteWakeBeep()
                                 runCatching { recognizer.cancel() }
+                                handler.postDelayed({ restoreWakeBeep() }, 350L)
                                 scheduleRestart(2500L)
                                 return
                             }

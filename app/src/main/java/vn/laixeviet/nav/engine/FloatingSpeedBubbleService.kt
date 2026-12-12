@@ -49,7 +49,48 @@ class FloatingSpeedBubbleService : Service() {
     private var speedView: TextView? = null
     private var limitView: TextView? = null
     private var alertView: TextView? = null
-    private var gpsView: TextView? = null
+    private var gpsWaveView: SatelliteWaveView? = null
+    private var gpsWavePhase: Float = 0f
+
+    private class SatelliteWaveView(context: android.content.Context) : android.view.View(context) {
+        var signalBars: Int = 0
+        var wavePhase: Float = 0f
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val arcRect = android.graphics.RectF()
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val baseColor = when {
+                signalBars >= 3 -> Color.parseColor("#34D399")
+                signalBars == 2 -> Color.parseColor("#FBBF24")
+                else -> Color.parseColor("#F87171")
+            }
+            val ox = w * 0.24f
+            val oy = h * 0.76f
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = baseColor
+            canvas.drawCircle(ox, oy, w * 0.11f, paint)
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeCap = android.graphics.Paint.Cap.ROUND
+            paint.strokeWidth = w * 0.09f
+            paint.color = Color.argb(220, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+            canvas.drawLine(ox - w * 0.14f, oy - h * 0.14f, ox + w * 0.14f, oy + h * 0.14f, paint)
+
+            val activeArcs = if (signalBars <= 0) 3 else signalBars.coerceAtMost(3)
+            for (ring in 1..3) {
+                val rFrac = (wavePhase + (ring - 1) * 0.33f) % 1f
+                val radius = w * (0.24f + rFrac * 0.62f)
+                val baseAlpha = (1f - rFrac).coerceIn(0.1f, 0.95f)
+                val ringAlpha = if (signalBars == 0) baseAlpha * 0.85f else if (ring <= activeArcs) baseAlpha else 0.14f
+                paint.color = Color.argb((ringAlpha * 255).toInt().coerceIn(20, 255), Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                arcRect.set(ox - radius, oy - radius, ox + radius, oy + radius)
+                canvas.drawArc(arcRect, -85f, 80f, false, paint)
+            }
+        }
+    }
     private var fusedClient: FusedLocationProviderClient? = null
     private var locCallback: LocationCallback? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -65,21 +106,13 @@ class FloatingSpeedBubbleService : Service() {
             limitView?.text = "${FloatingBubbleState.speedLimitKmh}"
             alertView?.text = FloatingBubbleState.alertLine
             val bars = FloatingBubbleState.gpsSignalBars.coerceIn(0, 4)
-            gpsView?.text = when (bars) {
-                4 -> "🛰️ ▂▄▆█"
-                3 -> "🛰️ ▂▄▆░"
-                2 -> "🛰️ ▂▄░░"
-                1 -> "🛰️ ▂░░░"
-                else -> "🛰️ Mất GPS"
+            gpsWavePhase = (gpsWavePhase + if (bars > 0) 0.10f else 0.15f) % 1f
+            gpsWaveView?.let { v ->
+                v.signalBars = bars
+                v.wavePhase = gpsWavePhase
+                v.invalidate()
             }
-            gpsView?.setTextColor(
-                when {
-                    bars >= 3 -> Color.parseColor("#34D399")
-                    bars == 2 -> Color.parseColor("#FBBF24")
-                    else -> Color.parseColor("#F87171")
-                }
-            )
-            handler.postDelayed(this, 350L)
+            handler.postDelayed(this, 140L)
         }
     }
 
@@ -232,16 +265,12 @@ class FloatingSpeedBubbleService : Service() {
             gravity = Gravity.CENTER
             setIncludeFontPadding(false)
         }
-        val gpsBadge = TextView(this).apply {
-            text = "🛰️ ▂▄▆█"
-            textSize = 8.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#34D399"))
-            setShadowLayer(3.5f * d, 0f, 1f * d, shadowColor)
-            gravity = Gravity.CENTER
-            setIncludeFontPadding(false)
-            setPadding(0, (1 * d).toInt(), 0, 0)
-        }.also { gpsView = it }
+        val gpsBadge = SatelliteWaveView(this).apply {
+            val sz = (16 * d).toInt()
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                topMargin = (2 * d).toInt()
+            }
+        }.also { gpsWaveView = it }
         speedCol.addView(speedView)
         speedCol.addView(unitView)
         speedCol.addView(gpsBadge)
