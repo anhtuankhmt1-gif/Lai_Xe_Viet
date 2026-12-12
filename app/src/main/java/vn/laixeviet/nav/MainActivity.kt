@@ -3047,6 +3047,96 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         lastRoadQueryLat = 0.0
                         aiReplyBanner = "🎯 Đang lấy lại tọa độ vệ tinh GNSS chính xác..."
                     },
+                        onTapGpsRefreshAndLearn = {
+                        gpsRefreshTrigger++
+                        lastRoadQueryLat = 0.0
+                        isFollowGps = true
+                        aiReplyBanner = "🛰️ Đang lấy lại GPS, cập nhật địa chỉ & AI tự học..."
+                        val lm = getSystemService(LOCATION_SERVICE) as? LocationManager
+                        val hasLoc = hasLocationPerm ||
+                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        fun processFreshFixAndLearn(tLat: Double, tLon: Double, accMeters: Int) {
+                            carLat = tLat
+                            carLon = tLon
+                            targetGpsLat = tLat
+                            targetGpsLon = tLon
+                            kalman.reset(tLat, tLon)
+                            syncCarAndCamera(tLat, tLon, carBearing, true)
+                            scope.launch {
+                                val geocoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching {
+                                        @Suppress("DEPRECATION")
+                                        val list = android.location.Geocoder(this@MainActivity, java.util.Locale("vi", "VN"))
+                                            .getFromLocation(tLat, tLon, 1)
+                                        val addr = list?.firstOrNull()
+                                        if (addr != null) {
+                                            val street = listOfNotNull(
+                                                addr.subThoroughfare?.takeIf { it.isNotBlank() && it != addr.thoroughfare },
+                                                addr.thoroughfare?.takeIf { it.isNotBlank() }
+                                            ).joinToString(" ").trim()
+                                            val parts = listOfNotNull(
+                                                street.takeIf { it.isNotBlank() },
+                                                addr.subLocality?.takeIf { it.isNotBlank() } ?: addr.locality?.takeIf { it.isNotBlank() },
+                                                addr.subAdminArea?.takeIf { it.isNotBlank() },
+                                                addr.adminArea?.takeIf { it.isNotBlank() }
+                                            ).distinct()
+                                            if (parts.isNotEmpty()) parts.joinToString(", ")
+                                            else addr.getAddressLine(0)?.takeIf { it.isNotBlank() }
+                                        } else null
+                                    }.getOrNull()
+                                } ?: RoutingClient.reverseGeocodeAddress(tLat, tLon)
+                                val info = RoutingClient.fetchCurrentRoadInfo(tLat, tLon)
+                                if (info != null) liveRoadInfo = info
+                                val finalAddr = geocoded?.takeIf { it.isNotBlank() }
+                                    ?: info?.roadName?.takeIf { it != "Đường bộ Việt Nam" }
+                                    ?: String.format(java.util.Locale.US, "%.5f, %.5f", tLat, tLon)
+                                liveLocationLabel = finalAddr
+                                val learned = LearnedSafetyStore.learnPoint(
+                                    this@MainActivity,
+                                    title = "📍 Điểm GPS: $finalAddr",
+                                    lat = tLat,
+                                    lon = tLon,
+                                    bearing = carBearing,
+                                    speedLimitKmh = speedLimit,
+                                    category = SafetyCategory.BIEN_BAO,
+                                    learnSource = "AI_AUTO",
+                                    address = finalAddr
+                                )
+                                learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                                safetyPoints = (safetyPoints + learned).distinctBy { it.id }
+                                if (settings.autoSyncGoogleDrive) {
+                                    syncLearnedToDriveBackground(settings.googleDriveBackupUri)
+                                }
+                                val accStr = if (accMeters > 0) " (±${accMeters}m)" else ""
+                                aiReplyBanner = "🛰️ Đã cập nhật GPS & AI tự học: $finalAddr$accStr"
+                            }
+                        }
+                        val fClient = fusedLocationClient
+                        if (hasLoc && fClient != null && !isSimulating) {
+                            @SuppressLint("MissingPermission")
+                            val task = fClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                            task.addOnSuccessListener { loc ->
+                                if (loc != null) {
+                                    latestRawBestLoc = loc
+                                    lastGpsFixMs = System.currentTimeMillis()
+                                    val acc = if (loc.hasAccuracy()) loc.accuracy.toInt() else -1
+                                    gpsAccuracyMeters = acc
+                                    processFreshFixAndLearn(loc.latitude, loc.longitude, acc)
+                                } else {
+                                    @SuppressLint("MissingPermission")
+                                    val gnssLast = runCatching { lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER) }.getOrNull()
+                                    val lat = gnssLast?.latitude ?: carLat
+                                    val lon = gnssLast?.longitude ?: carLon
+                                    val acc = if (gnssLast != null && gnssLast.hasAccuracy()) gnssLast.accuracy.toInt() else gpsAccuracyMeters
+                                    processFreshFixAndLearn(lat, lon, acc)
+                                }
+                            }.addOnFailureListener {
+                                processFreshFixAndLearn(carLat, carLon, gpsAccuracyMeters)
+                            }
+                        } else {
+                            processFreshFixAndLearn(carLat, carLon, gpsAccuracyMeters)
+                        }
+                    },
                         onReportIncident = { type, emoji ->
                         val raw = latestRawBestLoc
                         val rLat = if (raw != null && (System.currentTimeMillis() - lastGpsFixMs) < 8_000L && (!raw.hasAccuracy() || raw.accuracy <= 25f)) raw.latitude else carLat

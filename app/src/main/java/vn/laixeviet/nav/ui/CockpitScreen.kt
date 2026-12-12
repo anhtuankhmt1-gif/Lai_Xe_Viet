@@ -219,6 +219,7 @@ class CockpitCallbacks(
     val onToggleCameraAi: () -> Unit = {},
     val onToggleWakeWord: () -> Unit = {},
     val onRefreshGps: () -> Unit = {},
+    val onTapGpsRefreshAndLearn: () -> Unit = {},
     val onReportIncidentAt: (String, String, Boolean) -> Unit = { _, _, _ -> },
     val onLearnSafetyPointAt: (String, SafetyCategory, Int, Boolean) -> Unit = { _, _, _, _ -> },
     val onPickGoogleDriveAccount: () -> Unit = {},
@@ -946,6 +947,7 @@ private fun CockpitTopHud(
                         .height(40.dp)
                         .background(Color(0xF00F172A), RoundedCornerShape(20.dp))
                         .border(1.dp, gColor.copy(alpha = if (gBars > 0) 0.55f else 0.7f), RoundedCornerShape(20.dp))
+                        .clickable { cb.onTapGpsRefreshAndLearn() }
                         .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
