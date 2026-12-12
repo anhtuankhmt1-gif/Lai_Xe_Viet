@@ -118,7 +118,8 @@ data class AppSettings(
     val cameraAiSaveCrops: Boolean = false,
     val googleDriveAccountEmail: String = "",
     val googleDriveBackupUri: String = "",
-    val autoSyncGoogleDrive: Boolean = false
+    val autoSyncGoogleDrive: Boolean = false,
+    val vietmapBridgeEnabled: Boolean = true
 )
 
 object SettingsStore {
@@ -166,7 +167,7 @@ object SettingsStore {
             gpsSpeedOffsetKmh = p.getInt("gpsSpeedOffsetKmh", def.gpsSpeedOffsetKmh),
             saveTripHistory = p.getBoolean("saveTripHistory", def.saveTripHistory),
             showFloatingAiBubble = p.getBoolean("showFloatingAiBubble", def.showFloatingAiBubble),
-            wakeWordEnabled = p.getBoolean("wakeWordEnabled", def.wakeWordEnabled),
+            wakeWordEnabled = false,
             wakeWordPhrase = p.getString("wakeWordPhrase", def.wakeWordPhrase) ?: def.wakeWordPhrase,
             geminiApiKey = p.getString("geminiApiKey", def.geminiApiKey) ?: def.geminiApiKey,
             goongApiKey = p.getString("goongApiKey", def.goongApiKey) ?: def.goongApiKey,
@@ -182,7 +183,8 @@ object SettingsStore {
             cameraAiSaveCrops = p.getBoolean("cameraAiSaveCrops", def.cameraAiSaveCrops),
             googleDriveAccountEmail = p.getString("googleDriveAccountEmail", def.googleDriveAccountEmail) ?: def.googleDriveAccountEmail,
             googleDriveBackupUri = p.getString("googleDriveBackupUri", def.googleDriveBackupUri) ?: def.googleDriveBackupUri,
-            autoSyncGoogleDrive = p.getBoolean("autoSyncGoogleDrive", def.autoSyncGoogleDrive)
+            autoSyncGoogleDrive = p.getBoolean("autoSyncGoogleDrive", def.autoSyncGoogleDrive),
+            vietmapBridgeEnabled = p.getBoolean("vietmapBridgeEnabled", def.vietmapBridgeEnabled)
         )
         val voice = enumValueOrDefault(p.getString("voiceProfile", null), VoiceProfile.NU_CHUAN)
         return settings to voice
@@ -245,6 +247,7 @@ object SettingsStore {
             putString("googleDriveAccountEmail", settings.googleDriveAccountEmail)
             putString("googleDriveBackupUri", settings.googleDriveBackupUri)
             putBoolean("autoSyncGoogleDrive", settings.autoSyncGoogleDrive)
+            putBoolean("vietmapBridgeEnabled", settings.vietmapBridgeEnabled)
             putString("voiceProfile", voiceProfile.name)
             apply()
         }

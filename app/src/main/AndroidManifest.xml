@@ -66,5 +66,26 @@
             android:name=".engine.FloatingSpeedBubbleService"
             android:foregroundServiceType="location"
             android:exported="false" />
+        <service
+            android:name=".engine.VietmapNotificationListener"
+            android:label="Lái Xe Việt - Cầu nối Vietmap"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".engine.VietmapAccessibilityService"
+            android:label="Lái Xe Việt - Đọc biển báo Vietmap"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/vietmap_accessibility_config" />
+        </service>
     </application>
 </manifest>

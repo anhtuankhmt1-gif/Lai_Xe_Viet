@@ -968,210 +968,52 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
             steeringVoiceTrigger = { startVoiceRecognition(false) }
 
-            fun normalizeVi(input: String): String {
-                val n = Normalizer.normalize(input, Normalizer.Form.NFD)
-                return n.replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
-                    .replace('đ', 'd')
-                    .replace('Đ', 'D')
-                    .lowercase()
-                    .trim()
+            // Đã tắt hoàn toàn nghe khẩu lệnh nền (wake-word) để chống rung máy và nhận nhầm tiếng ồn.
+            // Trợ lý AI chỉ kích hoạt khi bấm nút Mic trên màn hình hoặc nút vô-lăng.
+            LaunchedEffect(settings.vietmapBridgeEnabled) {
+                VietmapBridgeState.bridgeEnabled = settings.vietmapBridgeEnabled
             }
 
-            DisposableEffect(settings.wakeWordEnabled, settings.wakeWordPhrase, hasAudioPerm) {
-                val wakeNorm = normalizeVi(settings.wakeWordPhrase)
-                if (!settings.wakeWordEnabled || !hasAudioPerm || wakeNorm.isBlank() ||
-                    !SpeechRecognizer.isRecognitionAvailable(this@MainActivity)
-                ) {
-                    onDispose {}
+            DisposableEffect(settings.vietmapBridgeEnabled) {
+                if (!settings.vietmapBridgeEnabled) {
+                    VietmapBridgeState.onEvent = null
+                    onDispose { VietmapBridgeState.onEvent = null }
                 } else {
-                val handler = Handler(Looper.getMainLooper())
-                val disposed = java.util.concurrent.atomic.AtomicBoolean(false)
-                val sttBusy = java.util.concurrent.atomic.AtomicBoolean(false)
-                val recognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
-                val listenIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2800L)
-                }
-
-                // Không bao giờ đụng STREAM_RING hay STREAM_NOTIFICATION để tránh rung liên tục; chỉ dùng ADJUST_MUTE trên STREAM_SYSTEM / STREAM_MUSIC
-                val audioMgr = getSystemService(AUDIO_SERVICE) as? AudioManager
-                var mutedSys = false
-                var mutedMusic = false
-                fun muteWakeBeep() {
-                    if (audioMgr == null) return
-                    runCatching {
-                        if (!mutedSys && !audioMgr.isStreamMute(AudioManager.STREAM_SYSTEM)) {
-                            audioMgr.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
-                            mutedSys = true
-                        }
-                        if (!mutedMusic && !audioMgr.isMusicActive && !audioMgr.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                            audioMgr.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-                            mutedMusic = true
-                        }
-                    }
-                }
-                fun restoreWakeBeep() {
-                    if (audioMgr == null) return
-                    runCatching {
-                        if (mutedSys) {
-                            audioMgr.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
-                            mutedSys = false
-                        }
-                        if (mutedMusic) {
-                            audioMgr.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
-                            mutedMusic = false
-                        }
-                    }
-                }
-
-                // Tiền xử lý bằng AudioRecord im lặng 100%, chỉ bật SpeechRecognizer khi có giọng nói thật
-                var vadThread: Thread? = null
-                fun startSilentVad() {
-                    if (disposed.get() || sttBusy.get()) return
-                    vadThread = Thread {
-                        val rate = 16000
-                        val minBuf = AudioRecord.getMinBufferSize(
-                            rate,
-                            AudioFormat.CHANNEL_IN_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT
-                        ).coerceAtLeast(2048)
-                        @SuppressLint("MissingPermission")
-                        val rec = runCatching {
-                            AudioRecord(
-                                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                                rate,
-                                AudioFormat.CHANNEL_IN_MONO,
-                                AudioFormat.ENCODING_PCM_16BIT,
-                                minBuf
-                            )
-                        }.getOrNull()
-                        if (rec != null) {
-                        val buf = ShortArray(minBuf / 2)
-                        var hitFrames = 0
-                        runCatching {
-                            if (rec.state == AudioRecord.STATE_INITIALIZED) {
-                            rec.startRecording()
-                            while (!disposed.get() && !sttBusy.get()) {
-                                if (tts?.isSpeaking == true || isVoiceModalActive) {
-                                    hitFrames = 0
-                                    Thread.sleep(250L)
-                                    continue
-                                }
-                                val read = rec.read(buf, 0, buf.size)
-                                if (read > 0) {
-                                    var sum = 0.0
-                                    for (i in 0 until read) {
-                                        val s = buf[i].toDouble()
-                                        sum += s * s
-                                    }
-                                    val rms = kotlin.math.sqrt(sum / read)
-                                    if (rms > 650.0) {
-                                        hitFrames++
-                                        if (hitFrames >= 2) {
-                                            sttBusy.set(true)
-                                            break
-                                        }
-                                    } else {
-                                        hitFrames = 0
-                                    }
-                                }
+                    VietmapBridgeState.onEvent = { ev ->
+                        runOnUiThread {
+                            if (ev.speedLimitKmh > 0) {
+                                speedLimit = ev.speedLimitKmh
+                                FloatingBubbleState.speedLimitKmh = ev.speedLimitKmh
                             }
+                            if (ev.title.isNotBlank()) {
+                                FloatingBubbleState.alertLine = ev.title
                             }
-                        }
-                        runCatching { rec.stop() }
-                        runCatching { rec.release() }
-                        }
-                        if (!disposed.get() && sttBusy.get()) {
-                            handler.post {
-                                if (!disposed.get()) {
-                                    muteWakeBeep()
-                                    runCatching { recognizer.startListening(listenIntent) }
-                                    handler.postDelayed({ restoreWakeBeep() }, 900L)
-                                } else {
-                                    sttBusy.set(false)
+                            if (carLat != 0.0 && carLon != 0.0) {
+                                LearnedSafetyStore.learnPoint(
+                                    this@MainActivity,
+                                    ev.title,
+                                    carLat,
+                                    carLon,
+                                    carBearing,
+                                    ev.speedLimitKmh,
+                                    ev.category,
+                                    learnSource = "AI_AUTO",
+                                    address = currentRoadName
+                                )
+                                val refreshed = LearnedSafetyStore.loadAll(this@MainActivity)
+                                learnedPoints = refreshed
+                                safetyPoints = (baseSafetyPoints + refreshed).distinctBy { it.id }
+                                VietmapBridgeState.learnedCount++
+                                aiReplyBanner = "🌉 Học từ Vietmap: ${ev.title}"
+                                if (settings.autoSyncGoogleDrive) {
+                                    syncLearnedToDriveBackground(settings.googleDriveBackupUri)
                                 }
                             }
                         }
-                    }.apply { isDaemon = true; start() }
-                }
-
-                fun scheduleVadRestart(delayMs: Long = 500L) {
-                    if (disposed.get()) return
-                    handler.postDelayed({
-                        if (!disposed.get()) {
-                            sttBusy.set(false)
-                            startSilentVad()
-                        }
-                    }, delayMs)
-                }
-
-                fun handleWakeSpeech(raw: String): Boolean {
-                    val norm = normalizeVi(raw)
-                    val idx = norm.indexOf(wakeNorm)
-                    if (idx < 0) return false
-                    // Tắt hoàn toàn âm thanh ding & TTS phản hồi khi đánh thức AI bằng khẩu lệnh
-                    val afterRaw = norm.substring((idx + wakeNorm.length).coerceAtMost(norm.length)).trim()
-                    if (afterRaw.length >= 3) {
-                        aiReplyBanner = "🎙️ Đã nhận khẩu lệnh: $afterRaw"
-                        handleAiCommandText(afterRaw)
-                    } else {
-                        aiReplyBanner = "🎙️ Trợ lý AI đang nghe lệnh..."
-                        handler.postDelayed({ if (!disposed.get()) startVoiceRecognition() }, 120L)
                     }
-                    return true
-                }
-
-                recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        handler.postDelayed({ restoreWakeBeep() }, 350L)
+                    onDispose {
+                        VietmapBridgeState.onEvent = null
                     }
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        muteWakeBeep()
-                        handler.postDelayed({ restoreWakeBeep() }, 350L)
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                    override fun onError(error: Int) {
-                        handler.postDelayed({ restoreWakeBeep() }, 350L)
-                        scheduleVadRestart(650L)
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                        for (item in list) {
-                            if (handleWakeSpeech(item)) {
-                                muteWakeBeep()
-                                runCatching { recognizer.cancel() }
-                                handler.postDelayed({ restoreWakeBeep() }, 350L)
-                                scheduleVadRestart(2500L)
-                                return
-                            }
-                        }
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                        var matched = false
-                        for (item in list) {
-                            if (handleWakeSpeech(item)) {
-                                matched = true
-                                break
-                            }
-                        }
-                        scheduleVadRestart(if (matched) 2500L else 500L)
-                    }
-                })
-                startSilentVad()
-                onDispose {
-                    disposed.set(true)
-                    handler.removeCallbacksAndMessages(null)
-                    restoreWakeBeep()
-                    runCatching { vadThread?.interrupt() }
-                    runCatching { recognizer.destroy() }
-                }
                 }
             }
 
@@ -3541,31 +3383,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             }
                         },
                         onToggleWakeWord = {
-                            if (!settings.wakeWordEnabled) {
-                                val audioOk = ContextCompat.checkSelfPermission(
-                                    this@MainActivity,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (audioOk) {
-                                    val updated = settings.copy(wakeWordEnabled = true)
-                                    settings = updated
-                                    SettingsStore.save(this@MainActivity, updated, voiceProfile)
-                                    aiReplyBanner = "🎙️ Đã bật đánh thức AI: \"${updated.wakeWordPhrase}\""
-                                } else {
-                                    onPermissionGrantedCallback = {
-                                        val updated = settings.copy(wakeWordEnabled = true)
-                                        settings = updated
-                                        SettingsStore.save(this@MainActivity, updated, voiceProfile)
-                                        aiReplyBanner = "🎙️ Đã bật đánh thức AI: \"${updated.wakeWordPhrase}\""
-                                    }
-                                    permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                                }
-                            } else {
-                                val updated = settings.copy(wakeWordEnabled = false)
-                                settings = updated
-                                SettingsStore.save(this@MainActivity, updated, voiceProfile)
-                                aiReplyBanner = "🎙️ Đã tắt đánh thức AI bằng khẩu lệnh"
-                            }
+                            val updated = settings.copy(wakeWordEnabled = false)
+                            settings = updated
+                            SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                            aiReplyBanner = "🎙️ Đã tắt nghe khẩu lệnh nền. Chạm nút Mic để gọi AI."
+                        },
+                        onOpenNotificationAccess = {
+                            VietmapBridgeState.openNotificationAccessSettings(this@MainActivity)
+                        },
+                        onOpenAccessibilitySettings = {
+                            VietmapBridgeState.openAccessibilitySettings(this@MainActivity)
                         },
                         onPickGoogleDriveAccount = {
                             onGoogleAccountCallback = { email ->

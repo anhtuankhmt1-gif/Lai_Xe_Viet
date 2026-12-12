@@ -223,6 +223,8 @@ class CockpitCallbacks(
     val onToggleCameraAi: () -> Unit = {},
     val onBindCameraPreview: (Preview.SurfaceProvider?) -> Unit = {},
     val onToggleWakeWord: () -> Unit = {},
+    val onOpenNotificationAccess: () -> Unit = {},
+    val onOpenAccessibilitySettings: () -> Unit = {},
     val onRefreshGps: () -> Unit = {},
     val onTapGpsRefreshAndLearn: () -> Unit = {},
     val onReportIncidentAt: (String, String, Boolean) -> Unit = { _, _, _ -> },
@@ -3528,9 +3530,68 @@ private fun SettingsModalSheet(
                             colors = SliderDefaults.colors(thumbColor = Color(0xFF38BDF8), activeTrackColor = Color(0xFF38BDF8))
                         )
                     }
-                    SettingsSwitchRow("🎙️ Đánh thức AI bằng khẩu lệnh", settings.wakeWordEnabled) {
-                        cb.onToggleWakeWord()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val bridgeContext = LocalContext.current
+                        val notifOk = remember(settings.vietmapBridgeEnabled) { VietmapBridgeState.isNotificationAccessEnabled(bridgeContext) }
+                        val accOk = remember(settings.vietmapBridgeEnabled) { VietmapBridgeState.isAccessibilityEnabled(bridgeContext) }
+                        Text("🌉 Cầu nối tự học từ Vietmap Live", color = Color(0xFF38BDF8), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Khi chạy song song với Vietmap Live, AI tự động học giới hạn tốc độ, camera phạt nguội/tốc độ, khu dân cư và đồng bộ vào bản đồ.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 10.5.sp
+                        )
+                        SettingsSwitchRow("Tự động học từ Vietmap Live", settings.vietmapBridgeEnabled) {
+                            cb.onUpdateSettings(settings.copy(vietmapBridgeEnabled = !settings.vietmapBridgeEnabled))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (notifOk) Color(0xFF065F46) else Color(0xFF0284C7), RoundedCornerShape(8.dp))
+                                    .clickable { cb.onOpenNotificationAccess() }
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    if (notifOk) "✓ Đã bật Thông báo" else "🔔 Bật đọc Thông báo",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (accOk) Color(0xFF065F46) else Color(0xFF2563EB), RoundedCornerShape(8.dp))
+                                    .clickable { cb.onOpenAccessibilitySettings() }
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    if (accOk) "✓ Đã bật Trợ năng" else "👁️ Bật đọc Màn hình",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
+                    Text(
+                        "🎙️ Trợ lý giọng nói AI: Bấm nút Mic trên màn hình hoặc vô-lăng (đã tắt nghe khẩu lệnh nền để chống rung máy & nhận nhầm).",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3591,50 +3652,6 @@ private fun SettingsModalSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text("📥 Nạp từ Drive", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (settings.wakeWordEnabled) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFF1E293B), RoundedCornerShape(12.dp))
-                                .border(1.dp, Color(0xFF334155), RoundedCornerShape(12.dp))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Khẩu lệnh đánh thức AI:", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            OutlinedTextField(
-                                value = settings.wakeWordPhrase,
-                                onValueChange = { cb.onUpdateSettings(settings.copy(wakeWordPhrase = it)) },
-                                singleLine = true,
-                                placeholder = { Text("VD: Chào Lái Xe", color = Color(0xFF64748B), fontSize = 12.sp) },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = Color(0xFF38BDF8),
-                                    unfocusedBorderColor = Color(0xFF475569)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf("Chào Lái Xe", "Này Trợ Lý", "Lái Xe Ơi").forEach { preset ->
-                                    Box(
-                                        modifier = Modifier
-                                            .background(
-                                                if (settings.wakeWordPhrase.equals(preset, ignoreCase = true)) Color(0xFF2563EB) else Color(0xFF0F172A),
-                                                RoundedCornerShape(8.dp)
-                                            )
-                                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(8.dp))
-                                            .clickable { cb.onUpdateSettings(settings.copy(wakeWordPhrase = preset)) }
-                                            .padding(horizontal = 9.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(preset, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
                             }
                         }
                     }
