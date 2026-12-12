@@ -14,9 +14,9 @@ android {
         applicationId = "vn.laixeviet.nav"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25200 + ciRunNumber
-        versionName = "2.52.$ciRunNumber"
-        buildConfigField("String", "PACKAGE_VERSION", "\"v2.27\"")
+        versionCode = 25400 + ciRunNumber
+        versionName = "2.54.$ciRunNumber"
+        buildConfigField("String", "PACKAGE_VERSION", "\"v2.54\"")
     }
 
     signingConfigs {
@@ -60,4 +60,9 @@ dependencies {
     implementation("org.maplibre.gl:android-sdk:11.5.1")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("androidx.car.app:app:1.4.0")
+    implementation("androidx.camera:camera-core:1.4.0")
+    implementation("androidx.camera:camera-camera2:1.4.0")
+    implementation("androidx.camera:camera-lifecycle:1.4.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }

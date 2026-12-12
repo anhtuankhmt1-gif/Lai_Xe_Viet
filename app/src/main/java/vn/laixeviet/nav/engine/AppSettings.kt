@@ -112,7 +112,10 @@ data class AppSettings(
     val allowAppleCarPlay: Boolean = true,
     val alertSideRight: Boolean = false,
     val showEvStations: Boolean = true,
-    val isConvoyEnabled: Boolean = false
+    val isConvoyEnabled: Boolean = false,
+    val cameraAiEnabled: Boolean = false,
+    val cameraAiAutoDim: Boolean = true,
+    val cameraAiSaveCrops: Boolean = false
 )
 
 object SettingsStore {
@@ -170,7 +173,10 @@ object SettingsStore {
             allowAppleCarPlay = p.getBoolean("allowAppleCarPlay", def.allowAppleCarPlay),
             alertSideRight = p.getBoolean("alertSideRight", def.alertSideRight),
             showEvStations = p.getBoolean("showEvStations", def.showEvStations),
-            isConvoyEnabled = p.getBoolean("isConvoyEnabled", def.isConvoyEnabled)
+            isConvoyEnabled = p.getBoolean("isConvoyEnabled", def.isConvoyEnabled),
+            cameraAiEnabled = p.getBoolean("cameraAiEnabled", def.cameraAiEnabled),
+            cameraAiAutoDim = p.getBoolean("cameraAiAutoDim", def.cameraAiAutoDim),
+            cameraAiSaveCrops = p.getBoolean("cameraAiSaveCrops", def.cameraAiSaveCrops)
         )
         val voice = enumValueOrDefault(p.getString("voiceProfile", null), VoiceProfile.NU_CHUAN)
         return settings to voice
@@ -227,6 +233,9 @@ object SettingsStore {
             putBoolean("alertSideRight", settings.alertSideRight)
             putBoolean("showEvStations", settings.showEvStations)
             putBoolean("isConvoyEnabled", settings.isConvoyEnabled)
+            putBoolean("cameraAiEnabled", settings.cameraAiEnabled)
+            putBoolean("cameraAiAutoDim", settings.cameraAiAutoDim)
+            putBoolean("cameraAiSaveCrops", settings.cameraAiSaveCrops)
             putString("voiceProfile", voiceProfile.name)
             apply()
         }

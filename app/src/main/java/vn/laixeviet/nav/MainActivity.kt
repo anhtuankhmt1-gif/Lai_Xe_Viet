@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -193,15 +195,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     """.trimIndent()
 
     private var onPermissionGrantedCallback: (() -> Unit)? = null
+    private var onScreenTouchWake: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
-            grants[Manifest.permission.RECORD_AUDIO] == true
+            grants[Manifest.permission.RECORD_AUDIO] == true ||
+            grants[Manifest.permission.CAMERA] == true
         ) {
             onPermissionGrantedCallback?.invoke()
+            onPermissionGrantedCallback = null
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        if (ev?.action == MotionEvent.ACTION_DOWN) {
+            onScreenTouchWake?.invoke()
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     private val voiceLauncher = registerForActivityResult(
@@ -341,6 +353,44 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var isAiVoiceOverlayOpen by remember { mutableStateOf(false) }
             var isAiListening by remember { mutableStateOf(false) }
             var aiListeningPartial by remember { mutableStateOf("") }
+            var aiCameraStatus by remember { mutableStateOf(AiCameraUiStatus()) }
+            var lastScreenTouchMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+            var isAutoDimmed by remember { mutableStateOf(false) }
+            val aiCameraEngineRef = remember { mutableStateOf<AiCameraEngine?>(null) }
+
+            DisposableEffect(Unit) {
+                onScreenTouchWake = {
+                    lastScreenTouchMs = System.currentTimeMillis()
+                    if (isAutoDimmed) {
+                        isAutoDimmed = false
+                        val lp = window.attributes
+                        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = lp
+                    }
+                }
+                onDispose {
+                    onScreenTouchWake = null
+                }
+            }
+
+            LaunchedEffect(settings.cameraAiEnabled, settings.cameraAiAutoDim, lastScreenTouchMs) {
+                if (!settings.cameraAiEnabled || !settings.cameraAiAutoDim) {
+                    if (isAutoDimmed) {
+                        isAutoDimmed = false
+                        val lp = window.attributes
+                        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = lp
+                    }
+                    return@LaunchedEffect
+                }
+                delay(12_000L)
+                if (settings.cameraAiEnabled && settings.cameraAiAutoDim) {
+                    isAutoDimmed = true
+                    val lp = window.attributes
+                    lp.screenBrightness = 0.02f
+                    window.attributes = lp
+                }
+            }
             var routes by remember { mutableStateOf<List<NavRoute>>(emptyList()) }
             var selectedRouteIndex by remember { mutableIntStateOf(0) }
             var currentStepIndex by remember { mutableIntStateOf(0) }
@@ -2386,6 +2436,65 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                 )
+                val camLifecycleOwner = LocalLifecycleOwner.current
+                LaunchedEffect(speedKmh, settings.cameraAiSaveCrops) {
+                    aiCameraEngineRef.value?.currentSpeedKmh = speedKmh
+                    aiCameraEngineRef.value?.saveCropThumbnails = settings.cameraAiSaveCrops
+                }
+                LaunchedEffect(upcomingSpeedSign, cameraAlerts) {
+                    if (isAutoDimmed && (upcomingSpeedSign != null || cameraAlerts.isNotEmpty())) {
+                        lastScreenTouchMs = System.currentTimeMillis()
+                        isAutoDimmed = false
+                        val lp = window.attributes
+                        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        window.attributes = lp
+                    }
+                }
+                DisposableEffect(settings.cameraAiEnabled, camLifecycleOwner) {
+                    val hasCamPerm = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (settings.cameraAiEnabled && hasCamPerm) {
+                        val engine = AiCameraEngine(
+                            context = this@MainActivity,
+                            lifecycleOwner = camLifecycleOwner,
+                            onStatusChanged = { st -> aiCameraStatus = st },
+                            onLearnedSign = { title, spd, cat ->
+                                LearnedSafetyStore.learnPoint(
+                                    this@MainActivity,
+                                    title,
+                                    carLat,
+                                    carLon,
+                                    carBearing,
+                                    spd,
+                                    cat
+                                )
+                                val refreshed = LearnedSafetyStore.loadAll(this@MainActivity)
+                                learnedPoints = refreshed
+                                safetyPoints = (baseSafetyPoints + refreshed).distinctBy { it.id }
+                                if (spd > 0) speedLimit = spd
+                            },
+                            onDetectedRoadName = { road ->
+                                if (currentRoadName.isBlank() || currentRoadName.startsWith("Đang")) {
+                                    currentRoadName = road
+                                }
+                            }
+                        )
+                        engine.currentSpeedKmh = speedKmh
+                        engine.saveCropThumbnails = settings.cameraAiSaveCrops
+                        aiCameraEngineRef.value = engine
+                        engine.start()
+                        onDispose {
+                            engine.stop()
+                            aiCameraEngineRef.value = null
+                        }
+                    } else {
+                        aiCameraStatus = AiCameraUiStatus()
+                        onDispose {}
+                    }
+                }
+
                 CockpitOverlay(
                     state = CockpitUiState(
                         speedKmh = speedKmh,
@@ -2444,7 +2553,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         gpsAccuracyMeters = gpsAccuracyMeters,
                         isAiVoiceOverlayOpen = isAiVoiceOverlayOpen,
                         isAiListening = isAiListening,
-                        aiListeningPartial = aiListeningPartial
+                        aiListeningPartial = aiListeningPartial,
+                        aiCameraStatus = aiCameraStatus
                     ),
                     cb = CockpitCallbacks(
                         onSearchQuery = { query ->
@@ -2944,6 +3054,34 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 isFollowGps = true
                                 isRouteOverview = false
                                 syncCarAndCamera(carLat, carLon, carBearing, true)
+                            }
+                        },
+                        onToggleCameraAi = {
+                            lastScreenTouchMs = System.currentTimeMillis()
+                            if (!settings.cameraAiEnabled) {
+                                val hasCamPerm = ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasCamPerm) {
+                                    val updated = settings.copy(cameraAiEnabled = true)
+                                    settings = updated
+                                    SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                    aiReplyBanner = "📷 Đã bật Camera AI tự học (0 MB video)"
+                                } else {
+                                    onPermissionGrantedCallback = {
+                                        val updated = settings.copy(cameraAiEnabled = true)
+                                        settings = updated
+                                        SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                        aiReplyBanner = "📷 Đã bật Camera AI tự học (0 MB video)"
+                                    }
+                                    permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                                }
+                            } else {
+                                val updated = settings.copy(cameraAiEnabled = false)
+                                settings = updated
+                                SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                aiReplyBanner = "📷 Đã tắt Camera AI"
                             }
                         }
                     )

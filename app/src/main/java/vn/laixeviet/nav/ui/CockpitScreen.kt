@@ -154,6 +154,7 @@ data class CockpitUiState(
     val isAiVoiceOverlayOpen: Boolean = false,
     val isAiListening: Boolean = false,
     val aiListeningPartial: String = "",
+    val aiCameraStatus: AiCameraUiStatus = AiCameraUiStatus(),
     val currentStep: RouteStep? = null
 )
 
@@ -211,7 +212,8 @@ class CockpitCallbacks(
     val onRejectCommunityPoint: () -> Unit = {},
     val onVoteSafetyPoint: (String, Boolean, Int) -> Unit = { _, _, _ -> },
     val onOpenAiOverlay: () -> Unit = {},
-    val onCloseAiOverlay: () -> Unit = {}
+    val onCloseAiOverlay: () -> Unit = {},
+    val onToggleCameraAi: () -> Unit = {}
 )
 
 data class LiveTrafficCamera(
@@ -963,6 +965,23 @@ private fun CockpitTopHud(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
+                        .background(
+                            if (state.settings.cameraAiEnabled) Color(0xFF0284C7) else Color(0xF00F172A),
+                            CircleShape
+                        )
+                        .border(
+                            1.5.dp,
+                            if (state.settings.cameraAiEnabled) Color(0xFF7DD3FC) else Color(0xFF334155),
+                            CircleShape
+                        )
+                        .clickable { cb.onToggleCameraAi() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("📷", fontSize = 16.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
                         .background(Color(0xF00F172A), CircleShape)
                         .border(1.dp, Color(0xFF334155), CircleShape)
                         .clickable { cb.onCycleAudioMode() },
@@ -975,6 +994,38 @@ private fun CockpitTopHud(
                     }
                     Text(audioIcon, fontSize = 16.sp)
                 }
+            }
+        }
+        if (state.settings.cameraAiEnabled && state.aiCameraStatus.statusLabel.isNotBlank()) {
+            val pillBorder = when (state.aiCameraStatus.phase) {
+                AiLearningPhase.LEARNED -> Color(0xFF10B981)
+                AiLearningPhase.LEARNING -> Color(0xFFFBBF24)
+                else -> Color(0xFF38BDF8)
+            }
+            val dotChar = when (state.aiCameraStatus.phase) {
+                AiLearningPhase.LEARNED -> "✓"
+                AiLearningPhase.LEARNING -> "◉"
+                else -> "●"
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .background(Color(0xE60F172A), RoundedCornerShape(14.dp))
+                    .border(1.dp, pillBorder, RoundedCornerShape(14.dp))
+                    .clickable { cb.onToggleCameraAi() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(dotChar, color = pillBorder, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                Text(
+                    state.aiCameraStatus.statusLabel,
+                    color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -2795,6 +2846,15 @@ private fun SettingsModalSheet(
                 SettingsTab.NAV -> SettingsNavTabContent(state = state, cb = cb)
 
                 SettingsTab.AI_GPS -> {
+                    SettingsSwitchRow("📷 Camera AI tự học đường (0 MB video)", settings.cameraAiEnabled) {
+                        cb.onToggleCameraAi()
+                    }
+                    SettingsSwitchRow("🌙 Tự giảm tối đa độ sáng khi chạy Camera AI", settings.cameraAiAutoDim) {
+                        cb.onUpdateSettings(settings.copy(cameraAiAutoDim = !settings.cameraAiAutoDim))
+                    }
+                    SettingsSwitchRow("🖼️ Lưu ảnh cắt mẫu nhỏ (tối đa 50 MB LRU)", settings.cameraAiSaveCrops) {
+                        cb.onUpdateSettings(settings.copy(cameraAiSaveCrops = !settings.cameraAiSaveCrops))
+                    }
                     SettingsSwitchRow("🛰️ Giảm độ trễ GPS bằng AI", settings.aiGpsLatencyReduction) {
                         cb.onUpdateSettings(settings.copy(aiGpsLatencyReduction = !settings.aiGpsLatencyReduction))
                     }
