@@ -970,53 +970,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             // Đã tắt hoàn toàn nghe khẩu lệnh nền (wake-word) để chống rung máy và nhận nhầm tiếng ồn.
             // Trợ lý AI chỉ kích hoạt khi bấm nút Mic trên màn hình hoặc nút vô-lăng.
-            LaunchedEffect(settings.vietmapBridgeEnabled) {
-                VietmapBridgeState.bridgeEnabled = settings.vietmapBridgeEnabled
-            }
-
-            DisposableEffect(settings.vietmapBridgeEnabled) {
-                if (!settings.vietmapBridgeEnabled) {
-                    VietmapBridgeState.onEvent = null
-                    onDispose { VietmapBridgeState.onEvent = null }
-                } else {
-                    VietmapBridgeState.onEvent = { ev ->
-                        runOnUiThread {
-                            if (ev.speedLimitKmh > 0) {
-                                speedLimit = ev.speedLimitKmh
-                                FloatingBubbleState.speedLimitKmh = ev.speedLimitKmh
-                            }
-                            if (ev.title.isNotBlank()) {
-                                FloatingBubbleState.alertLine = ev.title
-                            }
-                            if (carLat != 0.0 && carLon != 0.0) {
-                                LearnedSafetyStore.learnPoint(
-                                    this@MainActivity,
-                                    ev.title,
-                                    carLat,
-                                    carLon,
-                                    carBearing,
-                                    ev.speedLimitKmh,
-                                    ev.category,
-                                    learnSource = "AI_AUTO",
-                                    address = currentRoadName
-                                )
-                                val refreshed = LearnedSafetyStore.loadAll(this@MainActivity)
-                                learnedPoints = refreshed
-                                safetyPoints = (baseSafetyPoints + refreshed).distinctBy { it.id }
-                                VietmapBridgeState.learnedCount++
-                                aiReplyBanner = "🌉 Học từ Vietmap: ${ev.title}"
-                                if (settings.autoSyncGoogleDrive) {
-                                    syncLearnedToDriveBackground(settings.googleDriveBackupUri)
-                                }
-                            }
-                        }
-                    }
-                    onDispose {
-                        VietmapBridgeState.onEvent = null
-                    }
-                }
-            }
-
             DisposableEffect(lifecycleOwner, mapViewRef) {
                 val mv = mapViewRef
                 val observer = LifecycleEventObserver { _, event ->
@@ -1213,6 +1166,53 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 ?: liveRoadInfo?.roadName?.takeIf { it != "Đường bộ Việt Nam" }
                 ?: currentStep?.roadName?.takeIf { it != "Đường phía trước" && it != "Đường bộ Việt Nam" }
                 ?: String.format(java.util.Locale.US, "%.4f, %.4f", smoothLat, smoothLon)
+
+            LaunchedEffect(settings.vietmapBridgeEnabled) {
+                VietmapBridgeState.bridgeEnabled = settings.vietmapBridgeEnabled
+            }
+
+            DisposableEffect(settings.vietmapBridgeEnabled) {
+                if (!settings.vietmapBridgeEnabled) {
+                    VietmapBridgeState.onEvent = null
+                    onDispose { VietmapBridgeState.onEvent = null }
+                } else {
+                    VietmapBridgeState.onEvent = { ev ->
+                        runOnUiThread {
+                            if (ev.speedLimitKmh > 0) {
+                                speedLimit = ev.speedLimitKmh
+                                FloatingBubbleState.speedLimitKmh = ev.speedLimitKmh
+                            }
+                            if (ev.title.isNotBlank()) {
+                                FloatingBubbleState.alertLine = ev.title
+                            }
+                            if (carLat != 0.0 && carLon != 0.0) {
+                                LearnedSafetyStore.learnPoint(
+                                    this@MainActivity,
+                                    ev.title,
+                                    carLat,
+                                    carLon,
+                                    carBearing,
+                                    ev.speedLimitKmh,
+                                    ev.category,
+                                    learnSource = "AI_AUTO",
+                                    address = currentRoadName
+                                )
+                                val refreshed = LearnedSafetyStore.loadAll(this@MainActivity)
+                                learnedPoints = refreshed
+                                safetyPoints = (baseSafetyPoints + refreshed).distinctBy { it.id }
+                                VietmapBridgeState.learnedCount++
+                                aiReplyBanner = "🌉 Học từ Vietmap: ${ev.title}"
+                                if (settings.autoSyncGoogleDrive) {
+                                    syncLearnedToDriveBackground(settings.googleDriveBackupUri)
+                                }
+                            }
+                        }
+                    }
+                    onDispose {
+                        VietmapBridgeState.onEvent = null
+                    }
+                }
+            }
 
             val currentLanes = currentStep?.lanes.orEmpty()
             val isPeakHourActive = OfflineRouteCache.isPeakHourNow()
