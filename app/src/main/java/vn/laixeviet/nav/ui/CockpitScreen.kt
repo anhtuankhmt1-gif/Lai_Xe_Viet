@@ -1,5 +1,6 @@
 package vn.laixeviet.nav.ui
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -151,6 +152,8 @@ data class CockpitUiState(
     val nextManeuverDistanceMeters: Int = -1,
     val gpsSignalBars: Int = 0,
     val gpsAccuracyMeters: Int = -1,
+    val gpsSourceLabel: String = "",
+    val gpsSatellitesUsed: Int = 0,
     val isAiVoiceOverlayOpen: Boolean = false,
     val isAiListening: Boolean = false,
     val aiListeningPartial: String = "",
@@ -215,6 +218,10 @@ class CockpitCallbacks(
     val onCloseAiOverlay: () -> Unit = {},
     val onToggleCameraAi: () -> Unit = {},
     val onToggleWakeWord: () -> Unit = {},
+    val onRefreshGps: () -> Unit = {},
+    val onReportIncidentAt: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    val onLearnSafetyPointAt: (String, SafetyCategory, Int, Boolean) -> Unit = { _, _, _, _ -> },
+    val onPickGoogleDriveAccount: () -> Unit = {},
     val onBackupToGoogleDrive: () -> Unit = {},
     val onImportFromGoogleDrive: () -> Unit = {}
 )
@@ -548,8 +555,17 @@ fun CockpitOverlay(
             ) {
                 IncidentReportSheet(
                     learnedCount = state.learnedCount,
-                    onReportIncident = cb.onReportIncident,
-                    onLearnSafetyPoint = cb.onLearnSafetyPoint,
+                    currentAddress = state.currentRoadName,
+                    gpsAccuracyMeters = state.gpsAccuracyMeters,
+                    gpsSourceLabel = state.gpsSourceLabel,
+                    isFollowGps = state.isFollowGps,
+                    onRefreshGps = cb.onRefreshGps,
+                    onReportIncident = { type, emoji, useMapCenter ->
+                        cb.onReportIncidentAt(type, emoji, useMapCenter)
+                    },
+                    onLearnSafetyPoint = { title, cat, spd, useMapCenter ->
+                        cb.onLearnSafetyPointAt(title, cat, spd, useMapCenter)
+                    },
                     onClearLearnedPoints = cb.onClearLearnedPoints,
                     onClose = { showReportSheet = false },
                     modifier = Modifier
@@ -915,27 +931,69 @@ private fun CockpitTopHud(
                     gBars == 2 -> Color(0xFFFBBF24)
                     else -> Color(0xFFF87171)
                 }
+                val gpsPulseTransition = rememberInfiniteTransition(label = "gpsWave")
+                val gpsWavePhase by gpsPulseTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = if (gBars > 0) 1400 else 900, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart
+                    ),
+                    label = "gpsWavePhase"
+                )
                 Row(
                     modifier = Modifier
                         .height(40.dp)
                         .background(Color(0xF00F172A), RoundedCornerShape(20.dp))
-                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(20.dp))
+                        .border(1.dp, gColor.copy(alpha = if (gBars > 0) 0.55f else 0.7f), RoundedCornerShape(20.dp))
                         .padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text("🛰️", fontSize = 12.sp)
+                    Canvas(modifier = Modifier.size(22.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val origin = Offset(w * 0.24f, h * 0.76f)
+                        // Vệ tinh nhỏ ở góc dưới-trái phát sóng hướng lên-phải
+                        drawCircle(color = gColor, radius = w * 0.11f, center = origin)
+                        drawLine(
+                            color = gColor.copy(alpha = 0.85f),
+                            start = Offset(origin.x - w * 0.14f, origin.y - h * 0.14f),
+                            end = Offset(origin.x + w * 0.14f, origin.y + h * 0.14f),
+                            strokeWidth = 2.2f,
+                            cap = StrokeCap.Round
+                        )
+                        // 3 vòng sóng vệ tinh động lan tỏa
+                        val activeArcs = if (gBars <= 0) 3 else gBars.coerceAtMost(3)
+                        for (ring in 1..3) {
+                            val rFrac = ((gpsWavePhase + (ring - 1) * 0.33f) % 1f)
+                            val radius = w * (0.24f + rFrac * 0.62f)
+                            val baseAlpha = (1f - rFrac).coerceIn(0.1f, 0.95f)
+                            val ringAlpha = if (gBars == 0) baseAlpha * 0.85f else if (ring <= activeArcs) baseAlpha else 0.14f
+                            drawArc(
+                                color = gColor.copy(alpha = ringAlpha),
+                                startAngle = -85f,
+                                sweepAngle = 80f,
+                                useCenter = false,
+                                topLeft = Offset(origin.x - radius, origin.y - radius),
+                                size = Size(radius * 2f, radius * 2f),
+                                style = Stroke(width = 2.2f, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         listOf(5.dp, 8.dp, 11.dp, 14.dp).forEachIndexed { idx, hDp ->
+                            val active = idx < gBars
+                            val pulseBoost = if (active && ((gpsWavePhase * 4f).toInt() % 4 == idx)) 1.0f else 0.78f
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
                                     .height(hDp)
                                     .background(
-                                        if (idx < gBars) gColor else Color(0xFF475569),
+                                        if (active) gColor.copy(alpha = pulseBoost) else Color(0xFF475569),
                                         RoundedCornerShape(1.5.dp)
                                     )
                             )
@@ -943,6 +1001,8 @@ private fun CockpitTopHud(
                     }
                     if (!state.isSimulating && state.gpsAccuracyMeters in 1..150) {
                         Text("${state.gpsAccuracyMeters}m", color = gColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    } else if (!state.isSimulating && gBars == 0) {
+                        Text("GPS", color = gColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 val rel = state.latestRelease
@@ -2174,8 +2234,13 @@ private fun RouteSearchSheet(
 @Composable
 private fun IncidentReportSheet(
     learnedCount: Int,
-    onReportIncident: (String, String) -> Unit,
-    onLearnSafetyPoint: (String, SafetyCategory, Int) -> Unit,
+    currentAddress: String,
+    gpsAccuracyMeters: Int,
+    gpsSourceLabel: String,
+    isFollowGps: Boolean,
+    onRefreshGps: () -> Unit,
+    onReportIncident: (String, String, Boolean) -> Unit,
+    onLearnSafetyPoint: (String, SafetyCategory, Int, Boolean) -> Unit,
     onClearLearnedPoints: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -2196,6 +2261,66 @@ private fun IncidentReportSheet(
             Text("⚠️ Báo cáo & Học Thủ Công", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text("Đóng", color = Color(0xFF38BDF8), fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { onClose() }.padding(4.dp))
+        }
+
+        var useMapCenter by remember { mutableStateOf(!isFollowGps) }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                .border(1.dp, if (gpsAccuracyMeters in 1..25) Color(0xFF334155) else Color(0xFFF59E0B), RoundedCornerShape(10.dp))
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val accText = if (gpsAccuracyMeters > 0) "±${gpsAccuracyMeters}m" else "Chưa rõ sai số"
+                val srcText = gpsSourceLabel.ifBlank { "GPS" }
+                Text(
+                    "📍 $currentAddress ($srcText · $accText)",
+                    color = if (gpsAccuracyMeters in 1..30) Color(0xFF34D399) else Color(0xFFFBBF24),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xFF0284C7), RoundedCornerShape(8.dp))
+                        .clickable { onRefreshGps() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text("🎯 Lấy lại GPS", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(if (!useMapCenter) Color(0xFF059669) else Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                        .border(1.dp, if (!useMapCenter) Color(0xFF34D399) else Color(0xFF334155), RoundedCornerShape(8.dp))
+                        .clickable { useMapCenter = false }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🚗 Vị trí xe hiện tại", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(if (useMapCenter) Color(0xFF2563EB) else Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                        .border(1.dp, if (useMapCenter) Color(0xFF60A5FA) else Color(0xFF334155), RoundedCornerShape(8.dp))
+                        .clickable { useMapCenter = true }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("🎯 Tâm bản đồ đang xem", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
 
         var isStartSign by remember { mutableStateOf(true) }
@@ -2244,7 +2369,7 @@ private fun IncidentReportSheet(
                         .background(Color(0xFF1E1B4B), RoundedCornerShape(10.dp))
                         .border(1.dp, Color(0xFF6366F1), RoundedCornerShape(10.dp))
                         .clickable {
-                            onLearnSafetyPoint(opt.learnTitle, opt.cat, opt.spd)
+                            onLearnSafetyPoint(opt.learnTitle, opt.cat, opt.spd, useMapCenter)
                             onClose()
                         }
                         .padding(vertical = 6.dp),
@@ -2269,7 +2394,7 @@ private fun IncidentReportSheet(
                             val title = if (isStartSign) "🛑 Biển tốc độ $spd km/h (AI học)" else "✅ Hết giới hạn tốc độ $spd km/h (AI học)"
                             val cat = if (isStartSign) SafetyCategory.BIEN_BAO else SafetyCategory.BIEN_BAO
                             val targetSpd = if (isStartSign) spd else 80
-                            onLearnSafetyPoint(title, cat, targetSpd)
+                            onLearnSafetyPoint(title, cat, targetSpd, useMapCenter)
                             onClose()
                         }
                         .padding(vertical = 5.dp),
@@ -2293,7 +2418,7 @@ private fun IncidentReportSheet(
                         .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
                         .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
                         .clickable {
-                            onReportIncident(label, emoji)
+                            onReportIncident(label, emoji, useMapCenter)
                             onClose()
                         }
                         .padding(vertical = 8.dp),
@@ -2932,13 +3057,35 @@ private fun SettingsModalSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text("☁️ Lưu trữ & Tự học từ Google Drive cá nhân", color = Color(0xFF7DD3FC), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF0F172A), RoundedCornerShape(8.dp))
+                                .border(
+                                    1.dp,
+                                    if (settings.googleDriveAccountEmail.isNotBlank()) Color(0xFF34D399) else Color(0xFF334155),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .clickable { cb.onPickGoogleDriveAccount() }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                if (settings.googleDriveAccountEmail.isNotBlank())
+                                    "👤 Tài khoản Drive: ${settings.googleDriveAccountEmail} (Chạm để đổi)"
+                                else
+                                    "👤 Chọn tài khoản Google Drive để tự động lưu trữ",
+                                color = if (settings.googleDriveAccountEmail.isNotBlank()) Color(0xFF34D399) else Color(0xFFBAE6FD),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         Text(
-                            if (settings.googleDriveBackupUri.isNotBlank()) "✓ Đã liên kết tệp Google Drive cá nhân"
-                            else "Chưa liên kết tệp Google Drive. Chọn lưu để AI tự động học lại & đồng bộ dữ liệu.",
+                            if (settings.googleDriveBackupUri.isNotBlank()) "✓ Đã liên kết tệp lưu trữ trên Google Drive"
+                            else "Chưa liên kết tệp trên Drive. Chọn tài khoản hoặc bấm Lưu lên Drive để tự động đồng bộ.",
                             color = if (settings.googleDriveBackupUri.isNotBlank()) Color(0xFF34D399) else Color(0xFF94A3B8),
                             fontSize = 10.5.sp
                         )
-                        SettingsSwitchRow("Tự động đồng bộ khi AI học điểm mới", settings.autoSyncGoogleDrive) {
+                        SettingsSwitchRow("Tự động đồng bộ lên Google Drive", settings.autoSyncGoogleDrive) {
                             cb.onUpdateSettings(settings.copy(autoSyncGoogleDrive = !settings.autoSyncGoogleDrive))
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

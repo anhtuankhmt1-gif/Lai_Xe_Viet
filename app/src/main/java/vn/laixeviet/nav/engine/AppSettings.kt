@@ -116,6 +116,7 @@ data class AppSettings(
     val cameraAiEnabled: Boolean = false,
     val cameraAiAutoDim: Boolean = true,
     val cameraAiSaveCrops: Boolean = false,
+    val googleDriveAccountEmail: String = "",
     val googleDriveBackupUri: String = "",
     val autoSyncGoogleDrive: Boolean = false
 )
@@ -179,6 +180,7 @@ object SettingsStore {
             cameraAiEnabled = p.getBoolean("cameraAiEnabled", def.cameraAiEnabled),
             cameraAiAutoDim = p.getBoolean("cameraAiAutoDim", def.cameraAiAutoDim),
             cameraAiSaveCrops = p.getBoolean("cameraAiSaveCrops", def.cameraAiSaveCrops),
+            googleDriveAccountEmail = p.getString("googleDriveAccountEmail", def.googleDriveAccountEmail) ?: def.googleDriveAccountEmail,
             googleDriveBackupUri = p.getString("googleDriveBackupUri", def.googleDriveBackupUri) ?: def.googleDriveBackupUri,
             autoSyncGoogleDrive = p.getBoolean("autoSyncGoogleDrive", def.autoSyncGoogleDrive)
         )
@@ -240,6 +242,7 @@ object SettingsStore {
             putBoolean("cameraAiEnabled", settings.cameraAiEnabled)
             putBoolean("cameraAiAutoDim", settings.cameraAiAutoDim)
             putBoolean("cameraAiSaveCrops", settings.cameraAiSaveCrops)
+            putString("googleDriveAccountEmail", settings.googleDriveAccountEmail)
             putString("googleDriveBackupUri", settings.googleDriveBackupUri)
             putBoolean("autoSyncGoogleDrive", settings.autoSyncGoogleDrive)
             putString("voiceProfile", voiceProfile.name)

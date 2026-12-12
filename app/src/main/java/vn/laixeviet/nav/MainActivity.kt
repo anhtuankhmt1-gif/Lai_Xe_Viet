@@ -2,6 +2,7 @@ package vn.laixeviet.nav
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Intent
 import android.view.KeyEvent
@@ -17,6 +18,11 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
 import android.net.Uri
+import android.location.GnssStatus
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.offline.OfflineManager
@@ -218,6 +224,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private var onDriveCreateCallback: ((Uri?) -> Unit)? = null
     private var onDriveOpenCallback: ((Uri?) -> Unit)? = null
+    private var onGoogleAccountCallback: ((String?) -> Unit)? = null
     private val createDriveBackupLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -229,6 +236,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     ) { uri ->
         onDriveOpenCallback?.invoke(uri)
         onDriveOpenCallback = null
+    }
+    private val pickGoogleAccountLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val email = if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+        } else null
+        onGoogleAccountCallback?.invoke(email)
+        onGoogleAccountCallback = null
+    }
+
+    override fun onPause() {
+        super.onPause()
+        val saved = SettingsStore.load(this).first
+        if (saved.autoSyncGoogleDrive && saved.googleDriveBackupUri.isNotBlank()) {
+            syncLearnedToDriveBackground(saved.googleDriveBackupUri)
+        }
     }
 
     private fun syncLearnedToDriveBackground(uriStr: String) {
@@ -799,10 +823,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         speakIfAllowed(cmd.reply, true, "ai_ans")
                     }
                     is AiCommand.NavigateTo -> {
-                        aiReplyBanner = "Đang tìm đường tới \"${cmd.query}\"..."
+                        aiReplyBanner = "Đang tìm địa chỉ gần nhất cho \"${cmd.query}\"..."
                         scope.launch {
                             val places = RoutingClient.searchVietnamPlaces(cmd.query, carLat, carLon, settings.goongApiKey)
-                            val top = places.firstOrNull()
+                            val top = places.minByOrNull { RoutingClient.haversineMeters(carLat, carLon, it.lat, it.lon) }
                             if (top == null) {
                                 aiReplyBanner = "Không tìm thấy địa điểm \"${cmd.query}\"."
                                 speakIfAllowed(aiReplyBanner!!, false, "ai_notfound")
@@ -819,8 +843,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     enterNavigationState()
                                     val km = fetched[0].totalDistanceMeters / 1000.0
                                     val mins = (fetched[0].totalDurationSec / 60).coerceAtLeast(1)
-                                    aiReplyBanner = String.format("Đang dẫn đường tới %s (%.1f km · %d phút)", top.name, km, mins)
-                                    speakIfAllowed("Bắt đầu dẫn đường tới ${top.name}", false, "ai_nav")
+                                    aiReplyBanner = String.format("Đang dẫn đường tới %s (gần nhất · %.1f km · %d phút)", top.name, km, mins)
+                                    speakIfAllowed("Đã chọn điểm gần nhất: ${top.name}, cách ${String.format("%.1f", km)} ki lô mét.", false, "ai_nav")
                                 } else {
                                     aiReplyBanner = "Không tính được tuyến đường tới ${top.name}."
                                 }
@@ -966,6 +990,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 }
 
+                val audioMgr = getSystemService(AUDIO_SERVICE) as? AudioManager
+                var mutedForWake = false
+                var prevNotifVol = 0
+                var prevSysVol = 0
+                fun muteWakeBeep() {
+                    if (mutedForWake || audioMgr == null) return
+                    runCatching {
+                        prevNotifVol = audioMgr.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+                        prevSysVol = audioMgr.getStreamVolume(AudioManager.STREAM_SYSTEM)
+                        audioMgr.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0)
+                        audioMgr.setStreamVolume(AudioManager.STREAM_SYSTEM, 0, 0)
+                        mutedForWake = true
+                    }
+                }
+                fun restoreWakeBeep() {
+                    if (!mutedForWake || audioMgr == null) return
+                    runCatching {
+                        audioMgr.setStreamVolume(AudioManager.STREAM_NOTIFICATION, prevNotifVol, 0)
+                        audioMgr.setStreamVolume(AudioManager.STREAM_SYSTEM, prevSysVol, 0)
+                        mutedForWake = false
+                    }
+                }
+
                 fun scheduleRestart(delayMs: Long = 700L) {
                     if (disposed) return
                     handler.postDelayed({
@@ -973,7 +1020,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             if (tts?.isSpeaking == true || isVoiceModalActive) {
                                 scheduleRestart(900L)
                             } else {
+                                muteWakeBeep()
                                 runCatching { recognizer.startListening(listenIntent) }
+                                handler.postDelayed({ restoreWakeBeep() }, 450L)
                             }
                         }
                     }, delayMs)
@@ -983,27 +1032,29 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val norm = normalizeVi(raw)
                     val idx = norm.indexOf(wakeNorm)
                     if (idx < 0) return false
-                    playAlertDing()
+                    // Tắt hoàn toàn âm thanh ding & TTS phản hồi khi đánh thức AI bằng khẩu lệnh
                     val afterRaw = norm.substring((idx + wakeNorm.length).coerceAtMost(norm.length)).trim()
                     if (afterRaw.length >= 3) {
                         aiReplyBanner = "🎙️ Đã nhận khẩu lệnh: $afterRaw"
                         handleAiCommandText(afterRaw)
                     } else {
-                        aiReplyBanner = "🎙️ Trợ lý AI đã sẵn sàng nghe lệnh..."
-                        speakIfAllowed("Dạ, tôi nghe", false, "wake_ack")
-                        handler.postDelayed({ if (!disposed) startVoiceRecognition() }, 650L)
+                        aiReplyBanner = "🎙️ Trợ lý AI đang nghe lệnh..."
+                        handler.postDelayed({ if (!disposed) startVoiceRecognition() }, 120L)
                     }
                     return true
                 }
 
                 recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onReadyForSpeech(params: Bundle?) { restoreWakeBeep() }
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
                     override fun onEvent(eventType: Int, params: Bundle?) {}
-                    override fun onError(error: Int) { scheduleRestart(900L) }
+                    override fun onError(error: Int) {
+                        restoreWakeBeep()
+                        scheduleRestart(900L)
+                    }
                     override fun onPartialResults(partialResults: Bundle?) {
                         val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                         for (item in list) {
@@ -1030,6 +1081,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 onDispose {
                     disposed = true
                     handler.removeCallbacksAndMessages(null)
+                    restoreWakeBeep()
                     runCatching { recognizer.destroy() }
                 }
                 }
@@ -1222,6 +1274,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             var focusedSafetyPoint by remember { mutableStateOf<SafetyPoint?>(null) }
             var gpsSignalBars by remember { mutableIntStateOf(0) }
             var gpsAccuracyMeters by remember { mutableIntStateOf(-1) }
+            var gpsSatellitesUsed by remember { mutableIntStateOf(0) }
+            var gpsSatellitesTotal by remember { mutableIntStateOf(0) }
+            var gpsSourceLabel by remember { mutableStateOf("Đang dò") }
+            var latestRawBestLoc by remember { mutableStateOf<android.location.Location?>(null) }
+            var gpsRefreshTrigger by remember { mutableIntStateOf(0) }
             val currentRoadName = liveLocationLabel?.takeIf { it.isNotBlank() }
                 ?: liveRoadInfo?.roadName?.takeIf { it != "Đường bộ Việt Nam" }
                 ?: currentStep?.roadName?.takeIf { it != "Đường phía trước" && it != "Đường bộ Việt Nam" }
@@ -1261,9 +1318,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             var lastRoadQueryLat by remember { mutableDoubleStateOf(0.0) }
             var lastRoadQueryLon by remember { mutableDoubleStateOf(0.0) }
-            LaunchedEffect((carLat * 800).toInt(), (carLon * 800).toInt(), lastGpsFixMs > 0L) {
+            LaunchedEffect((carLat * 2000).toInt(), (carLon * 2000).toInt(), lastGpsFixMs > 0L) {
                 val d = if (lastRoadQueryLat == 0.0) 9999.0 else RoutingClient.haversineMeters(lastRoadQueryLat, lastRoadQueryLon, carLat, carLon)
-                if (d >= 90.0) {
+                if (d >= 35.0 || liveLocationLabel.isNullOrBlank()) {
                     lastRoadQueryLat = carLat
                     lastRoadQueryLon = carLon
                     val geocoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1273,16 +1330,21 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 .getFromLocation(carLat, carLon, 1)
                             val addr = list?.firstOrNull()
                             if (addr != null) {
+                                val street = listOfNotNull(
+                                    addr.subThoroughfare?.takeIf { it.isNotBlank() && it != addr.thoroughfare },
+                                    addr.thoroughfare?.takeIf { it.isNotBlank() }
+                                ).joinToString(" ").trim()
                                 val parts = listOfNotNull(
-                                    addr.thoroughfare?.takeIf { it.isNotBlank() },
+                                    street.takeIf { it.isNotBlank() },
                                     addr.subLocality?.takeIf { it.isNotBlank() } ?: addr.locality?.takeIf { it.isNotBlank() },
-                                    addr.subAdminArea?.takeIf { it.isNotBlank() } ?: addr.adminArea?.takeIf { it.isNotBlank() }
+                                    addr.subAdminArea?.takeIf { it.isNotBlank() },
+                                    addr.adminArea?.takeIf { it.isNotBlank() }
                                 ).distinct()
                                 if (parts.isNotEmpty()) parts.joinToString(", ")
                                 else addr.getAddressLine(0)?.takeIf { it.isNotBlank() }
                             } else null
                         }.getOrNull()
-                    }
+                    } ?: RoutingClient.reverseGeocodeAddress(carLat, carLon)
                     if (!geocoded.isNullOrBlank()) {
                         liveLocationLabel = geocoded
                     }
@@ -1439,25 +1501,52 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             var isGpsStationary by remember { mutableStateOf(false) }
             var stationarySinceMs by remember { mutableLongStateOf(0L) }
-            DisposableEffect(hasLocationPerm, isNavigating, isSimulating, isGpsStationary, settings.rerouteSensitivity, settings.gpsSpeedOffsetKmh, settings.speedWarningMargin) {
+            DisposableEffect(hasLocationPerm, isNavigating, isSimulating, isGpsStationary, gpsRefreshTrigger, settings.rerouteSensitivity, settings.gpsSpeedOffsetKmh, settings.speedWarningMargin) {
                 val client = fusedLocationClient
+                val locManager = getSystemService(LOCATION_SERVICE) as? LocationManager
                 val hasLoc = hasLocationPerm ||
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
                 fun applyGpsLocation(loc: android.location.Location) {
                     if (isSimulating) return
+                    val nowMs = System.currentTimeMillis()
                     val hadInitialFix = lastGpsFixMs > 0L
-                    if (hadInitialFix && loc.hasAccuracy() && loc.accuracy > 35f) {
+                    val incomingAcc = if (loc.hasAccuracy()) loc.accuracy else 30f
+                    val prevBest = latestRawBestLoc
+                    val prevAgeMs = nowMs - lastGpsFixMs
+
+                    // Lọc nguồn định vị thông minh: tránh Cell/Wi-Fi sai số lớn kéo lệch khi đang có GNSS/Fused tốt
+                    val fixAgeMs = (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L
+                    if (hadInitialFix && fixAgeMs > 20_000L && prevAgeMs < 10_000L) {
                         return
                     }
-                    lastGpsFixMs = System.currentTimeMillis()
-                    gpsAccuracyMeters = if (loc.hasAccuracy()) loc.accuracy.toInt() else -1
+                    val prevAcc = if (prevBest != null && prevBest.hasAccuracy()) prevBest.accuracy else 999f
+                    if (hadInitialFix && prevAgeMs < 8_000L && prevAcc <= 25f) {
+                        val isCoarseNetwork = loc.provider == LocationManager.NETWORK_PROVIDER && incomingAcc > 28f
+                        if (isCoarseNetwork || incomingAcc > 45f) {
+                            return
+                        }
+                    }
+                    // Nếu trước đó đang giữ fix thô (> 45m), cho phép fix mới cải thiện dần lên tới 180m
+                    val maxAllowedAcc = if (!hadInitialFix || prevAcc > 45f) 180f else 45f
+                    if (hadInitialFix && incomingAcc > maxAllowedAcc) {
+                        return
+                    }
+
+                    val bigAccuracyUpgrade = prevAcc > 45f && incomingAcc <= 35f
+                    latestRawBestLoc = loc
+                    lastGpsFixMs = nowMs
+                    gpsAccuracyMeters = if (loc.hasAccuracy()) incomingAcc.toInt() else -1
+                    gpsSourceLabel = when (loc.provider) {
+                        LocationManager.GPS_PROVIDER -> if (gpsSatellitesUsed > 0) "GNSS $gpsSatellitesUsed/$gpsSatellitesTotal" else "GNSS Vệ tinh"
+                        LocationManager.NETWORK_PROVIDER -> "Wi-Fi/Cell"
+                        else -> if (gpsSatellitesUsed > 0) "Đa nguồn ($gpsSatellitesUsed vệ tinh)" else "Fused GPS"
+                    }
                     gpsSignalBars = when {
-                        !loc.hasAccuracy() -> 2
-                        loc.accuracy <= 8f -> 4
-                        loc.accuracy <= 18f -> 3
-                        loc.accuracy <= 35f -> 2
+                        incomingAcc <= 10f && (gpsSatellitesUsed == 0 || gpsSatellitesUsed >= 4) -> 4
+                        incomingAcc <= 20f -> 3
+                        incomingAcc <= 45f -> 2
                         else -> 1
                     }
                     FloatingBubbleState.gpsSignalBars = gpsSignalBars
@@ -1468,8 +1557,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                     }
                     val gpsSpd = if (loc.hasSpeed()) ((loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh).coerceAtLeast(0) else 0
+                    if (!hadInitialFix || bigAccuracyUpgrade) {
+                        kalman.reset(loc.latitude, loc.longitude)
+                    }
                     val (filteredLat, filteredLon) = if (settings.aiGpsDenoise) {
-                        kalman.update(loc.latitude, loc.longitude, highNoise = !settings.aiGpsLatencyReduction)
+                        kalman.update(
+                            loc.latitude,
+                            loc.longitude,
+                            highNoise = !settings.aiGpsLatencyReduction,
+                            accuracyMeters = incomingAcc
+                        )
                     } else {
                         loc.latitude to loc.longitude
                     }
@@ -1480,8 +1577,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         filteredLat to filteredLon
                     }
                     val jumpMeters = RoutingClient.haversineMeters(carLat, carLon, snappedLat, snappedLon)
-                    // Bỏ trôi GPS khi xe đứng yên (< 3 km/h và lệch nhỏ hơn sai số)
-                    if (gpsSpd < 3 && jumpMeters < 6.0 && hadInitialFix) {
+                    // Bỏ trôi GPS khi xe đứng yên (< 3 km/h và lệch nhỏ hơn sai số), trừ khi vừa nâng cấp độ chính xác
+                    if (gpsSpd < 3 && jumpMeters < 6.0 && hadInitialFix && !bigAccuracyUpgrade) {
                         return
                     }
                     if (gpsSpd >= 10) lastMovingSpeedKmh = gpsSpd
@@ -1497,7 +1594,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                     targetGpsLat = snappedLat
                     targetGpsLon = snappedLon
-                    if (!hadInitialFix || jumpMeters > 120.0) {
+                    if (!hadInitialFix || jumpMeters > 90.0 || bigAccuracyUpgrade) {
                         carLat = snappedLat
                         carLon = snappedLon
                     }
@@ -1563,34 +1660,80 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
 
-                if (!isSimulating && hasLoc && client != null) {
+                val rawGnssListener = LocationListener { loc -> applyGpsLocation(loc) }
+                val rawNetListener = LocationListener { loc -> applyGpsLocation(loc) }
+                val rawFusedListener = LocationListener { loc -> applyGpsLocation(loc) }
+                val gnssCallback = object : GnssStatus.Callback() {
+                    override fun onSatelliteStatusChanged(status: GnssStatus) {
+                        var used = 0
+                        val total = status.satelliteCount
+                        for (i in 0 until total) {
+                            if (status.usedInFix(i)) used++
+                        }
+                        gpsSatellitesUsed = used
+                        gpsSatellitesTotal = total
+                    }
+                }
+
+                if (!isSimulating && hasLoc) {
                     @SuppressLint("MissingPermission")
                     fun startUpdates() {
-                        runCatching {
-                            client.lastLocation.addOnSuccessListener { loc ->
-                                if (loc != null) applyGpsLocation(loc)
+                        // Nguồn 1: Google Fused Location Provider
+                        if (client != null) {
+                            runCatching {
+                                client.lastLocation.addOnSuccessListener { loc ->
+                                    if (loc != null) applyGpsLocation(loc)
+                                }
+                                client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { loc ->
+                                    if (loc != null) applyGpsLocation(loc)
+                                }
+                                val req = if (isGpsStationary && !isNavigating && gpsAccuracyMeters in 1..18) {
+                                    LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 5000L)
+                                        .setMinUpdateDistanceMeters(8f)
+                                        .build()
+                                } else {
+                                    LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+                                        .setMinUpdateIntervalMillis(500L)
+                                        .setMinUpdateDistanceMeters(1.5f)
+                                        .setWaitForAccurateLocation(true)
+                                        .build()
+                                }
+                                client.requestLocationUpdates(req, callback, Looper.getMainLooper())
                             }
-                            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).addOnSuccessListener { loc ->
-                                if (loc != null) applyGpsLocation(loc)
+                        }
+                        // Nguồn 2: Phần cứng GNSS vệ tinh trực tiếp (GPS/GLONASS/Galileo/BeiDou) + Network Wi-Fi/Cell + Platform Fused
+                        if (locManager != null) {
+                            runCatching {
+                                locManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { applyGpsLocation(it) }
+                                if (locManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                                    locManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 800L, 0f, rawGnssListener, Looper.getMainLooper())
+                                }
                             }
-                            val req = if (isGpsStationary && !isNavigating) {
-                                LocationRequest.Builder(Priority.PRIORITY_PASSIVE, 20000L)
-                                    .setMinUpdateDistanceMeters(15f)
-                                    .build()
-                            } else {
-                                LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
-                                    .setMinUpdateIntervalMillis(500L)
-                                    .setMinUpdateDistanceMeters(1.5f)
-                                    .setWaitForAccurateLocation(true)
-                                    .build()
+                            runCatching {
+                                if (locManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                                    locManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 4000L, 10f, rawNetListener, Looper.getMainLooper())
+                                }
                             }
-                            client.requestLocationUpdates(req, callback, Looper.getMainLooper())
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                runCatching {
+                                    if (locManager.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                                        locManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1500L, 2f, rawFusedListener, Looper.getMainLooper())
+                                    }
+                                }
+                            }
+                            runCatching {
+                                locManager.registerGnssStatusCallback(gnssCallback, Handler(Looper.getMainLooper()))
+                            }
                         }
                     }
                     startUpdates()
                 }
                 onDispose {
                     runCatching { client?.removeLocationUpdates(callback) }
+                    runCatching { locManager?.removeUpdates(rawGnssListener) }
+                    runCatching { locManager?.removeUpdates(rawNetListener) }
+                    runCatching { locManager?.removeUpdates(rawFusedListener) }
+                    runCatching { locManager?.unregisterGnssStatusCallback(gnssCallback) }
                 }
             }
 
@@ -2599,6 +2742,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         currentStep = currentStep,
                         gpsSignalBars = gpsSignalBars,
                         gpsAccuracyMeters = gpsAccuracyMeters,
+                        gpsSourceLabel = gpsSourceLabel,
+                        gpsSatellitesUsed = gpsSatellitesUsed,
                         isAiVoiceOverlayOpen = isAiVoiceOverlayOpen,
                         isAiListening = isAiListening,
                         aiListeningPartial = aiListeningPartial,
@@ -2873,16 +3018,44 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         }
                     },
                         onCheckForUpdate = { checkUpdate(silent = false) },
+                        onRefreshGps = {
+                        gpsRefreshTrigger++
+                        lastRoadQueryLat = 0.0
+                        aiReplyBanner = "🎯 Đang lấy lại tọa độ vệ tinh GNSS chính xác..."
+                    },
                         onReportIncident = { type, emoji ->
+                        val raw = latestRawBestLoc
+                        val rLat = if (raw != null && (System.currentTimeMillis() - lastGpsFixMs) < 8_000L && (!raw.hasAccuracy() || raw.accuracy <= 25f)) raw.latitude else carLat
+                        val rLon = if (raw != null && (System.currentTimeMillis() - lastGpsFixMs) < 8_000L && (!raw.hasAccuracy() || raw.accuracy <= 25f)) raw.longitude else carLon
                         val inc = CommunityIncident(
                             id = "inc_${System.currentTimeMillis()}",
                             type = type,
                             emoji = emoji,
-                            lat = smoothLat,
-                            lon = smoothLon
+                            lat = rLat,
+                            lon = rLon
                         )
                         incidents = listOf(inc) + incidents
-                        aiReplyBanner = "Đã báo cáo $emoji $type tại vị trí hiện tại."
+                        aiReplyBanner = "Đã báo cáo $emoji $type tại $currentRoadName."
+                        speakIfAllowed("Đã ghi nhận báo cáo $type", false, "inc_rep")
+                    },
+                        onReportIncidentAt = { type, emoji, useMapCenter ->
+                        val target = if (useMapCenter) mapRef?.cameraPosition?.target else null
+                        val raw = latestRawBestLoc
+                        val (rLat, rLon) = when {
+                            target != null -> target.latitude to target.longitude
+                            raw != null && (System.currentTimeMillis() - lastGpsFixMs) < 8_000L && (!raw.hasAccuracy() || raw.accuracy <= 25f) -> raw.latitude to raw.longitude
+                            else -> carLat to carLon
+                        }
+                        val inc = CommunityIncident(
+                            id = "inc_${System.currentTimeMillis()}",
+                            type = type,
+                            emoji = emoji,
+                            lat = rLat,
+                            lon = rLon
+                        )
+                        incidents = listOf(inc) + incidents
+                        val whereLabel = if (useMapCenter) String.format(java.util.Locale.US, "tâm bản đồ (%.4f, %.4f)", rLat, rLon) else currentRoadName
+                        aiReplyBanner = "Đã báo cáo $emoji $type tại $whereLabel."
                         speakIfAllowed("Đã ghi nhận báo cáo $type", false, "inc_rep")
                     },
                         onConfirmIncident = { incId ->
@@ -2952,6 +3125,53 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         onSaveSettings = {
                         SettingsStore.save(this@MainActivity, settings, voiceProfile)
                         aiReplyBanner = "✅ Đã lưu toàn bộ cài đặt ứng dụng."
+                    },
+                        onLearnSafetyPointAt = { title, category, speedLimitKmh, useMapCenter ->
+                        val target = if (useMapCenter) mapRef?.cameraPosition?.target else null
+                        val raw = latestRawBestLoc
+                        val (rLat, rLon) = when {
+                            target != null -> target.latitude to target.longitude
+                            raw != null && (System.currentTimeMillis() - lastGpsFixMs) < 8_000L && (!raw.hasAccuracy() || raw.accuracy <= 25f) -> raw.latitude to raw.longitude
+                            else -> carLat to carLon
+                        }
+                        scope.launch {
+                            val resolvedAddr = if (useMapCenter || currentRoadName.contains(",")) {
+                                RoutingClient.reverseGeocodeAddress(rLat, rLon) ?: currentRoadName
+                            } else currentRoadName
+                            if (settings.askBeforeLearningFromOthers) {
+                                pendingCommunityPoint = SafetyPoint(
+                                    id = "pending_local_${System.currentTimeMillis()}",
+                                    title = title,
+                                    lat = rLat,
+                                    lon = rLon,
+                                    bearingDeg = carBearing,
+                                    speedLimitKmh = speedLimitKmh,
+                                    category = category
+                                )
+                            } else {
+                                val learned = LearnedSafetyStore.learnPoint(
+                                    this@MainActivity,
+                                    title = title,
+                                    lat = rLat,
+                                    lon = rLon,
+                                    bearing = carBearing,
+                                    speedLimitKmh = speedLimitKmh,
+                                    category = category,
+                                    learnSource = "MANUAL",
+                                    address = resolvedAddr
+                                )
+                                learnedPoints = LearnedSafetyStore.loadAll(this@MainActivity)
+                                if (settings.autoSyncGoogleDrive) {
+                                    syncLearnedToDriveBackground(settings.googleDriveBackupUri)
+                                }
+                                safetyPoints = (safetyPoints + learned).distinctBy { it.id }
+                                aiReplyBanner = "🧠 Đã học tại $resolvedAddr: $title (${speedLimitKmh} km/h)"
+                                speakIfAllowed("AI đã học $title tại vị trí này", false, "ai_learn")
+                                if (settings.autoSyncCommunitySigns) {
+                                    CommunitySafetySync.publishLearnedPoint(this@MainActivity, learned, settings.supabaseUrl, settings.supabaseAnonKey)
+                                }
+                            }
+                        }
                     },
                         onLearnSafetyPoint = { title, category, speedLimitKmh ->
                         if (settings.askBeforeLearningFromOthers) {
@@ -3135,6 +3355,50 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 SettingsStore.save(this@MainActivity, updated, voiceProfile)
                                 aiReplyBanner = "🎙️ Đã tắt đánh thức AI bằng khẩu lệnh"
                             }
+                        },
+                        onPickGoogleDriveAccount = {
+                            onGoogleAccountCallback = { email ->
+                                if (!email.isNullOrBlank()) {
+                                    val updated = settings.copy(
+                                        googleDriveAccountEmail = email,
+                                        autoSyncGoogleDrive = true
+                                    )
+                                    settings = updated
+                                    SettingsStore.save(this@MainActivity, updated, voiceProfile)
+                                    if (updated.googleDriveBackupUri.isBlank()) {
+                                        onDriveCreateCallback = { uri ->
+                                            if (uri != null) {
+                                                runCatching {
+                                                    contentResolver.takePersistableUriPermission(
+                                                        uri,
+                                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                                                    )
+                                                }
+                                                val linked = settings.copy(
+                                                    googleDriveAccountEmail = email,
+                                                    googleDriveBackupUri = uri.toString(),
+                                                    autoSyncGoogleDrive = true
+                                                )
+                                                settings = linked
+                                                SettingsStore.save(this@MainActivity, linked, voiceProfile)
+                                                syncLearnedToDriveBackground(uri.toString())
+                                                aiReplyBanner = "☁️ Đã liên kết tài khoản $email & tự động lưu Drive"
+                                            }
+                                        }
+                                        createDriveBackupLauncher.launch("laixeviet_ai_${email.substringBefore("@")}.json")
+                                    } else {
+                                        syncLearnedToDriveBackground(updated.googleDriveBackupUri)
+                                        aiReplyBanner = "☁️ Đã chọn tài khoản $email & đồng bộ Google Drive"
+                                    }
+                                }
+                            }
+                            val accIntent = AccountManager.newChooseAccountIntent(
+                                null, null, arrayOf("com.google"), null, null, null, null
+                            )
+                            runCatching { pickGoogleAccountLauncher.launch(accIntent) }
+                                .onFailure {
+                                    aiReplyBanner = "Thiết bị chưa có trình chọn tài khoản Google, hãy dùng nút Lưu lên Drive."
+                                }
                         },
                         onBackupToGoogleDrive = {
                             onDriveCreateCallback = { uri ->

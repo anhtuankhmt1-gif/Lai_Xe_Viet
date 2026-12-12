@@ -304,7 +304,7 @@ object VoiceAiAssistant {
                 break
             }
         }
-        val trailingFillers = listOf(" nhé", " nha", " ạ", " được không", " giúp tôi", " giúp mình", " giùm", " với", " đi", " gần đây", " quanh đây", " ngay")
+        val trailingFillers = listOf(" nhé", " nha", " ạ", " được không", " giúp tôi", " giúp mình", " giùm", " với", " đi", " gần đây nhất", " gần nhất", " gần đây", " quanh đây", " ngay")
         for (t in trailingFillers) {
             if (cleaned.lowercase().endsWith(t)) {
                 cleaned = cleaned.substring(0, cleaned.length - t.length).trim()
