@@ -307,7 +307,7 @@ object RoutingClient {
                 segmentSpeedKmh >= 45.0 -> 60
                 else -> 50
             }
-            r.contains("tỉnh lộ") || r.contains("đt") || r.contains("tl.") -> if (segmentSpeedKmh >= 42.0) 80 else 50
+            r.contains("tỉnh lộ") || r.contains("đt") || r.contains("tl.") -> if (segmentSpeedKmh >= 42.0) 80 else 60
             r.contains("đường huyện") || r.contains("đh") || r.contains("hương lộ") || r.contains("hl") -> if (segmentSpeedKmh >= 38.0) 60 else 50
             r.contains("hẻm") || r.contains("ngõ") || r.contains("khu dân cư") -> 40
             r.contains("phố") || r.contains("đường") -> if (segmentSpeedKmh >= 48.0) 60 else 50
@@ -1157,33 +1157,46 @@ object RoutingClient {
         null
     }
 
-    suspend fun fetchCurrentRoadInfo(lat: Double, lon: Double): RoadSpeedInfo? = withContext(Dispatchers.IO) {
+    suspend fun fetchCurrentRoadInfo(lat: Double, lon: Double, expectedRoadName: String = ""): RoadSpeedInfo? = withContext(Dispatchers.IO) {
         runCatching {
-            val queryClose = "[out:json][timeout:5];way(around:24,$lat,$lon)[\"highway\"];out tags 12;"
+            val queryClose = "[out:json][timeout:5];way(around:28,$lat,$lon)[\"highway\"];out tags geom 15;"
             var body = queryOverpassWithFallback(queryClose, timeoutMs = 4500)
             var elements = body?.let { JSONObject(it).optJSONArray("elements") }
             if (elements == null || elements.length() == 0) {
-                val queryWide = "[out:json][timeout:5];way(around:45,$lat,$lon)[\"highway\"];out tags 12;"
+                val queryWide = "[out:json][timeout:5];way(around:50,$lat,$lon)[\"highway\"];out tags geom 15;"
                 body = queryOverpassWithFallback(queryWide, timeoutMs = 4500)
                 elements = body?.let { JSONObject(it).optJSONArray("elements") }
             }
             if (elements == null || elements.length() == 0) return@withContext null
 
             val ignoredWays = setOf("footway", "path", "cycleway", "steps", "pedestrian", "track", "bridleway", "corridor")
-            val priority = listOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service")
+            val priority = listOf("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "motorway_link", "trunk_link", "primary_link", "living_street", "service")
+            val expNorm = normalizeForSearch(expectedRoadName)
             var bestTags: JSONObject? = null
-            var bestRank = Int.MAX_VALUE
+            var bestScore = Double.MAX_VALUE
             for (i in 0 until elements.length()) {
-                val tags = elements.getJSONObject(i).optJSONObject("tags") ?: continue
+                val el = elements.getJSONObject(i)
+                val tags = el.optJSONObject("tags") ?: continue
                 val hw = tags.optString("highway", "")
                 if (hw in ignoredWays) continue
-                val baseRank = priority.indexOf(hw).let { if (it >= 0) it * 2 else 50 }
-                val hasName = tags.has("name") || tags.has("name:vi") || tags.has("ref")
-                val hasMax = tags.has("maxspeed") || tags.has("maxspeed:forward")
-                // Chỉ ưu tiên nhẹ (+1/-1) để đường nhánh/hẻm có maxspeed=30 không đè lên đường chính
-                val effectiveRank = baseRank - (if (hasName) 1 else 0) - (if (hasMax) 1 else 0)
-                if (effectiveRank < bestRank) {
-                    bestRank = effectiveRank
+                val geomArr = el.optJSONArray("geometry")
+                var distMeters = 15.0
+                if (geomArr != null && geomArr.length() >= 2) {
+                    val pts = ArrayList<Pair<Double, Double>>(geomArr.length())
+                    for (g in 0 until geomArr.length()) {
+                        val pt = geomArr.getJSONObject(g)
+                        pts.add(pt.getDouble("lat") to pt.getDouble("lon"))
+                    }
+                    distMeters = minDistanceToRouteSegmentsMeters(lat, lon, pts)
+                }
+                val baseRank = priority.indexOf(hw).let { if (it >= 0) it.toDouble() else 20.0 }
+                val candName = tags.optString("name:vi").ifBlank { tags.optString("name").ifBlank { tags.optString("ref") } }
+                val candNorm = normalizeForSearch(candName)
+                val nameBonus = if (expNorm.length >= 3 && candNorm.isNotEmpty() && (candNorm.contains(expNorm) || expNorm.contains(candNorm))) -8.0 else 0.0
+                val hasMax = if (tags.has("maxspeed") || tags.has("maxspeed:forward")) -1.0 else 0.0
+                val score = distMeters * 0.65 + baseRank * 1.4 + nameBonus + hasMax
+                if (score < bestScore) {
+                    bestScore = score
                     bestTags = tags
                 }
             }
@@ -1197,17 +1210,30 @@ object RoutingClient {
             val rawMax = tags.optString("maxspeed").ifBlank { tags.optString("maxspeed:forward") }
             val explicitMax = parseOsmMaxSpeed(rawMax)
             val lanes = tags.optString("lanes", "").toIntOrNull() ?: 2
+            val isOneway = tags.optString("oneway", "") == "yes"
             val isDual = tags.optString("dual_carriageway", "") == "yes" ||
-                tags.optString("oneway", "") == "yes" ||
+                tags.optString("divider", "") == "yes" ||
+                isOneway ||
                 lanes >= 4
             val isTunnel = tags.optString("tunnel", "") == "yes"
             val zone = (tags.optString("maxspeed:type", "") + " " + tags.optString("zone:traffic", "") + " " + rawMax).lowercase()
-            val isUrban = "urban" in zone || hw in listOf("residential", "living_street", "tertiary") ||
-                (roadName.lowercase().let { it.startsWith("đường ") || it.startsWith("phố ") || it.contains("tháng") } && !isDual)
+            val rnLower = roadName.lowercase()
+            val isUrban = "urban" in zone || "vn:urban" in zone ||
+                hw in listOf("residential", "living_street") ||
+                (hw in listOf("secondary", "tertiary") && (rnLower.startsWith("phố ") || rnLower.contains("quận ") || rnLower.contains("phường ")))
 
             val limit = explicitMax ?: when {
                 isTunnel -> if (isUrban && !isDual) 50 else 60
-                hw == "motorway" -> if (lanes <= 2 && !isDual) 100 else 120
+                hw == "motorway" -> {
+                    val known = inferSpeedLimitKmh(roadName, if (isOneway && lanes >= 3) 110.0 else 90.0)
+                    when {
+                        known in listOf(80, 90, 100, 120) && roadName != "Đường bộ Việt Nam" -> known
+                        isOneway && lanes >= 3 -> 120
+                        isOneway || lanes >= 4 -> 100
+                        else -> 90
+                    }
+                }
+                hw in listOf("motorway_link", "trunk_link", "primary_link") -> 50
                 hw == "trunk" || hw == "primary" -> when {
                     isUrban && isDual -> 60
                     isUrban -> 50
@@ -1222,7 +1248,8 @@ object RoutingClient {
                 }
                 hw == "tertiary" -> if (isUrban) 50 else 70
                 hw == "living_street" || hw == "service" -> 30
-                hw in listOf("residential", "unclassified") -> 50
+                hw == "residential" -> 50
+                hw == "unclassified" -> if (isUrban) 50 else 60
                 else -> inferSpeedLimitKmh(roadName, 50.0)
             }
             RoadSpeedInfo(roadName = roadName, speedLimitKmh = limit, isUrban = isUrban, highwayType = hw)

@@ -180,9 +180,14 @@ class FloatingSpeedBubbleService : Service() {
         if (!hasFine) return
         runCatching {
             fusedClient = LocationServices.getFusedLocationProviderClient(this)
+            val prefs = getSharedPreferences("laixeviet_settings_prefs", MODE_PRIVATE)
+            var lastLat = 0.0
+            var lastLon = 0.0
+            var lastTimeMs = 0L
             val cb = object : LocationCallback() {
                 override fun onLocationResult(res: LocationResult) {
                     val loc = res.lastLocation ?: return
+                    val offsetKmh = prefs.getInt("gpsSpeedOffsetKmh", 0)
                     FloatingBubbleState.gpsSignalBars = when {
                         !loc.hasAccuracy() -> 2
                         loc.accuracy <= 8f -> 4
@@ -190,16 +195,30 @@ class FloatingSpeedBubbleService : Service() {
                         loc.accuracy <= 35f -> 2
                         else -> 1
                     }
-                    if (loc.hasSpeed()) {
-                        val kmh = (loc.speed * 3.6f).toInt()
-                        FloatingBubbleState.speedKmh = kmh
-                        FloatingBubbleState.isOverSpeed = kmh > FloatingBubbleState.speedLimitKmh
+                    val nowMs = System.currentTimeMillis()
+                    val kmh = if (loc.hasSpeed() && loc.speed >= 0f) {
+                        (kotlin.math.round(loc.speed * 3.6f).toInt() + offsetKmh).coerceAtLeast(0)
+                    } else if (lastTimeMs > 0L && loc.hasAccuracy() && loc.accuracy <= 25f) {
+                        val dtSec = (nowMs - lastTimeMs) / 1000.0
+                        val results = FloatArray(1)
+                        android.location.Location.distanceBetween(lastLat, lastLon, loc.latitude, loc.longitude, results)
+                        if (dtSec in 0.4..4.0 && results[0] >= 1.5f) {
+                            (kotlin.math.round((results[0] / dtSec) * 3.6).toInt() + offsetKmh).coerceIn(0, 220)
+                        } else FloatingBubbleState.speedKmh
+                    } else {
+                        FloatingBubbleState.speedKmh
                     }
+                    lastLat = loc.latitude
+                    lastLon = loc.longitude
+                    lastTimeMs = nowMs
+                    FloatingBubbleState.speedKmh = kmh
+                    FloatingBubbleState.isOverSpeed = kmh > FloatingBubbleState.speedLimitKmh
                 }
             }
             locCallback = cb
-            val req = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3000L)
-                .setMinUpdateDistanceMeters(6f)
+            val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+                .setMinUpdateIntervalMillis(500L)
+                .setMinUpdateDistanceMeters(0f)
                 .build()
             fusedClient?.requestLocationUpdates(req, cb, Looper.getMainLooper())
         }
@@ -240,11 +259,13 @@ class FloatingSpeedBubbleService : Service() {
             layoutParams = LinearLayout.LayoutParams(circleSize, circleSize)
         }
 
-        // Cột tốc độ gọn ở giữa
+        // Cột tốc độ rộng rãi ở giữa để luôn hiển thị đủ 3 chữ số và chữ km/h trên 1 dòng
         val speedCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding((11 * d).toInt(), 0, (11 * d).toInt(), 0)
+            minimumWidth = (64 * d).toInt()
+            layoutParams = LinearLayout.LayoutParams((64 * d).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+            setPadding((6 * d).toInt(), (2 * d).toInt(), (6 * d).toInt(), (2 * d).toInt())
         }
         val shadowColor = Color.parseColor("#E60F172A")
         speedView = TextView(this).apply {
@@ -254,16 +275,28 @@ class FloatingSpeedBubbleService : Service() {
             setTextColor(Color.WHITE)
             setShadowLayer(4f * d, 0f, 1.5f * d, shadowColor)
             gravity = Gravity.CENTER
+            setSingleLine(true)
+            maxLines = 1
             setIncludeFontPadding(false)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         val unitView = TextView(this).apply {
             text = "km/h"
-            textSize = 10f
+            textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#F1F5F9"))
             setShadowLayer(3.5f * d, 0f, 1f * d, shadowColor)
             gravity = Gravity.CENTER
+            setSingleLine(true)
+            maxLines = 1
             setIncludeFontPadding(false)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
         val gpsBadge = SatelliteWaveView(this).apply {
             val sz = (16 * d).toInt()

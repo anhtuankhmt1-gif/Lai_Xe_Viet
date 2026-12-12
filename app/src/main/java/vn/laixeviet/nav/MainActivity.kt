@@ -1248,11 +1248,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             var lastRoadQueryLat by remember { mutableDoubleStateOf(0.0) }
             var lastRoadQueryLon by remember { mutableDoubleStateOf(0.0) }
-            LaunchedEffect((carLat * 2000).toInt(), (carLon * 2000).toInt(), lastGpsFixMs > 0L) {
-                val d = if (lastRoadQueryLat == 0.0) 9999.0 else RoutingClient.haversineMeters(lastRoadQueryLat, lastRoadQueryLon, carLat, carLon)
-                if (d >= 35.0 || liveLocationLabel.isNullOrBlank()) {
-                    lastRoadQueryLat = carLat
-                    lastRoadQueryLon = carLon
+            LaunchedEffect(Unit) {
+                while (true) {
+                    val curLat = carLat
+                    val curLon = carLon
+                    val d = if (lastRoadQueryLat == 0.0) 9999.0 else RoutingClient.haversineMeters(lastRoadQueryLat, lastRoadQueryLon, curLat, curLon)
+                    if (curLat != 0.0 && curLon != 0.0 && (d >= 55.0 || liveLocationLabel.isNullOrBlank() || liveRoadInfo == null)) {
+                        lastRoadQueryLat = curLat
+                        lastRoadQueryLon = curLon
                     val geocoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching {
                             @Suppress("DEPRECATION")
@@ -1278,7 +1281,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (!geocoded.isNullOrBlank()) {
                         liveLocationLabel = geocoded
                     }
-                    val info = RoutingClient.fetchCurrentRoadInfo(carLat, carLon)
+                    val info = RoutingClient.fetchCurrentRoadInfo(carLat, carLon, expectedRoadName = currentStep?.roadName ?: "")
                     if (info != null) {
                         if (liveRoadInfo != null && liveRoadInfo?.roadName != info.roadName) {
                             activeSignOverrideLimit = null
@@ -1288,6 +1291,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             liveLocationLabel = info.roadName
                         }
                     }
+                    }
+                    kotlinx.coroutines.delay(2500L)
                 }
             }
 
@@ -1333,15 +1338,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 if (newSpd > 0) lastLiveRoadSpeedKmh = newSpd
             }
 
-            LaunchedEffect(currentStep, upcomingSpeedSign, cameraAlerts, liveRoadInfo, activeSignOverrideLimit, settings.vehicleType) {
+            LaunchedEffect(currentStep?.roadName) {
+                if (!currentStep?.roadName.isNullOrBlank()) {
+                    activeSignOverrideLimit = null
+                }
+            }
+
+            LaunchedEffect(currentStep, upcomingSpeedSign, cameraAlerts, liveRoadInfo, activeSignOverrideLimit, settings.vehicleType, VietmapBridgeState.lastSpeedLimitKmh) {
                 val nearestCam = cameraAlerts.firstOrNull()
                 val sign = upcomingSpeedSign
+                val recentVietmapLimit = if (
+                    settings.vietmapBridgeEnabled &&
+                    VietmapBridgeState.lastSpeedLimitKmh > 0 &&
+                    System.currentTimeMillis() - VietmapBridgeState.lastEventAtMs <= 90_000L
+                ) VietmapBridgeState.lastSpeedLimitKmh else 0
+                val isMajorHighway = liveRoadInfo?.highwayType in listOf("motorway", "trunk")
+                val fallbackFromLabel = liveLocationLabel?.takeIf { it.isNotBlank() }?.let {
+                    RoutingClient.inferSpeedLimitKmh(it, speedKmh.toDouble().coerceAtLeast(50.0))
+                }
                 val baseLimit = when {
-                    activeSignOverrideLimit != null -> activeSignOverrideLimit!!
-                    sign != null && sign.distanceMeters <= 40 -> sign.point.speedLimitKmh
-                    nearestCam != null && nearestCam.distanceMeters <= 40 && nearestCam.point.speedLimitKmh > 0 -> nearestCam.point.speedLimitKmh
+                    recentVietmapLimit > 0 -> recentVietmapLimit
+                    activeSignOverrideLimit != null && (!isMajorHighway || activeSignOverrideLimit!! >= 60) -> activeSignOverrideLimit!!
+                    sign != null && sign.distanceMeters <= 40 && (!isMajorHighway || sign.point.speedLimitKmh >= 60) -> sign.point.speedLimitKmh
+                    nearestCam != null && nearestCam.distanceMeters <= 40 && nearestCam.point.speedLimitKmh > 0 && (!isMajorHighway || nearestCam.point.speedLimitKmh >= 60) -> nearestCam.point.speedLimitKmh
                     liveRoadInfo != null -> liveRoadInfo!!.speedLimitKmh
                     currentStep != null -> currentStep.speedLimitKmh
+                    fallbackFromLabel != null -> fallbackFromLabel
                     else -> 50
                 }
                 speedLimit = (baseLimit + settings.vehicleType.speedOffsetKmh).coerceIn(20, 120)
@@ -1490,7 +1512,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             aiReplyBanner = null
                         }
                     }
-                    val gpsSpd = if (loc.hasSpeed()) ((loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh).coerceAtLeast(0) else 0
+                    val isNetworkOnly = loc.provider == LocationManager.NETWORK_PROVIDER
+                    val rawDopplerKmh = if (loc.hasSpeed() && loc.speed >= 0f) {
+                        kotlin.math.round(loc.speed * 3.6f).toInt()
+                    } else -1
+                    val distFromLast = if (hadInitialFix) RoutingClient.haversineMeters(carLat, carLon, loc.latitude, loc.longitude) else 0.0
+                    val dtSec = ((nowMs - lastGpsFixMs).coerceAtLeast(0L)) / 1000.0
+                    val derivedKmh = if (rawDopplerKmh < 0 && !isNetworkOnly && incomingAcc <= 25f && dtSec in 0.4..5.0 && distFromLast >= 2.0) {
+                        kotlin.math.round((distFromLast / dtSec) * 3.6).toInt().coerceIn(0, 220)
+                    } else -1
+                    val effectiveRawKmh = when {
+                        rawDopplerKmh >= 0 -> rawDopplerKmh
+                        derivedKmh >= 0 -> derivedKmh
+                        else -> speedKmh
+                    }
+                    val gpsSpd = if (!isNetworkOnly || !loc.hasSpeed()) {
+                        (effectiveRawKmh + settings.gpsSpeedOffsetKmh).coerceAtLeast(0)
+                    } else speedKmh
+                    if (!isSimulating && (!isNetworkOnly || rawDopplerKmh >= 0)) {
+                        speedKmh = gpsSpd
+                        FloatingBubbleState.speedKmh = gpsSpd
+                    }
                     if (!hadInitialFix || bigAccuracyUpgrade) {
                         kalman.reset(loc.latitude, loc.longitude)
                     }
@@ -1552,8 +1594,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         val (snappedLat, snappedLon) = targetGpsLat to targetGpsLon
                         if (loc.hasBearing()) targetGpsBearing = loc.bearing.toDouble()
                         if (loc.hasSpeed()) {
-                            val gpsSpeed = (loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh
+                            val gpsSpeed = (kotlin.math.round(loc.speed * 3.6f).toInt() + settings.gpsSpeedOffsetKmh).coerceAtLeast(0)
                             speedKmh = gpsSpeed
+                            FloatingBubbleState.speedKmh = gpsSpeed
                             val now = System.currentTimeMillis()
                             if (gpsSpeed > speedLimit + settings.speedWarningMargin && now - lastSpeedWarnMs > 8000L) {
                                 lastSpeedWarnMs = now
